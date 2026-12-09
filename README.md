@@ -5,7 +5,7 @@ Artex の REST API を HTTP で呼ぶだけで、Artex 本体のコードには�
 
 フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）・2c（Finding 運用）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` / `triage` / `converse` / `admin` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去）は**二重ゲート**（`ARTEX_ALLOW_DESTRUCTIVE=1` ＋ 各ツールの `confirm` 一致）でのみ使えます。自己更新や GC などは未実装のままです。
 
-> 動作確認済み: Artex 0.3.15 に対し全 58 ツールを実機検証（読み取り・書き込み系は 2xx と `_hint`/`_next`、破壊的系は confirm 二重ゲートの拒否動作を確認。実データは非改変）。
+> 動作確認済み: Artex 0.3.15 に対し全 58 ツール＋4 リソース＋3 プロンプトを実機検証（読み取り・書き込み系は 2xx と `_hint`/`_next`、破壊的系は confirm 二重ゲートの拒否動作を確認。実データは非改変）。
 
 ## ビルド
 
@@ -193,6 +193,27 @@ read グループは `export_findings` 以外すべて `readOnlyHint` 付きで�
 | `delete_all_traffic` | `DELETE /api/traffic/all` | 完全一致の語句 `DELETE ALL TRAFFIC` |
 
 いずれも `destructiveHint` 付きで、対応クライアントは実行前に警告できます。タスク/Finding の削除以外（GC・自己更新・企業/エージェント/カスタムツールの削除）は未実装です。
+
+## MCP リソース / プロンプト
+
+ツールとは別に、対応クライアント（Claude、Kiro など）向けに MCP リソースとプロンプトを提供します。モード不要・常時有効で、副作用はありません。対応しないクライアント（pi 等）は無視します。
+
+**リソース（4）** — URI で添付・引用できる読み取りデータ:
+
+| URI | 内容 |
+|---|---|
+| `artex://report` | エンゲージメントレポート（Markdown） |
+| `artex://findings` | Finding 一覧（JSON、evidence/report は省略） |
+| `artex://findings/{id}` | 単一 Finding の全文（テンプレート） |
+| `artex://tasks` | タスク一覧（JSON） |
+
+**プロンプト（3）** — 定型ワークフローのテンプレート（副作用なし・ツール名を参照）:
+
+| 名前 | 用途 |
+|---|---|
+| `triage_findings` | Finding を順に確認し status を設定（引数 `task` 任意） |
+| `summarize_report` | レポートを読んで要約 |
+| `investigate_finding` | 単一 Finding を深掘り評価（引数 `id` 必須） |
 
 ## 出力の調整
 

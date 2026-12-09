@@ -959,3 +959,87 @@ func TestAddCustomToolRequiresExec(t *testing.T) {
 		t.Fatalf("custom tool body = %q", b)
 	}
 }
+
+func TestResources(t *testing.T) {
+	_, cs := newSession(t) // resources need no mode
+	ctx := context.Background()
+
+	lr, err := cs.ListResources(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, r := range lr.Resources {
+		got[r.URI] = true
+	}
+	for _, want := range []string{"artex://report", "artex://findings", "artex://tasks"} {
+		if !got[want] {
+			t.Fatalf("missing resource %s (have %v)", want, got)
+		}
+	}
+
+	lt, err := cs.ListResourceTemplates(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lt.ResourceTemplates) == 0 || lt.ResourceTemplates[0].URITemplate != "artex://findings/{id}" {
+		t.Fatalf("missing finding template: %+v", lt.ResourceTemplates)
+	}
+
+	// static resource returns the report markdown.
+	rr, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "artex://report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rr.Contents) != 1 || !strings.Contains(rr.Contents[0].Text, "# Report") {
+		t.Fatalf("report resource = %+v", rr.Contents)
+	}
+
+	// templated resource resolves {id} to a single finding.
+	fr, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "artex://findings/10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fr.Contents[0].MIMEType != "application/json" || !strings.Contains(fr.Contents[0].Text, `"id": "10"`) {
+		t.Fatalf("finding resource = %+v", fr.Contents)
+	}
+}
+
+func TestPrompts(t *testing.T) {
+	_, cs := newSession(t)
+	ctx := context.Background()
+
+	lp, err := cs.ListPrompts(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, p := range lp.Prompts {
+		names[p.Name] = true
+	}
+	for _, want := range []string{"triage_findings", "summarize_report", "investigate_finding"} {
+		if !names[want] {
+			t.Fatalf("missing prompt %s (have %v)", want, names)
+		}
+	}
+
+	// investigate_finding inlines the id into its steps.
+	gp, err := cs.GetPrompt(ctx, &mcp.GetPromptParams{Name: "investigate_finding", Arguments: map[string]string{"id": "10"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc, ok := gp.Messages[0].Content.(*mcp.TextContent)
+	if !ok || !strings.Contains(tc.Text, "get_finding(10)") {
+		t.Fatalf("investigate prompt = %+v", gp.Messages)
+	}
+
+	// triage_findings reflects the task scope argument.
+	gp, err = cs.GetPrompt(ctx, &mcp.GetPromptParams{Name: "triage_findings", Arguments: map[string]string{"task": "2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc, _ = gp.Messages[0].Content.(*mcp.TextContent)
+	if !strings.Contains(tc.Text, "for task 2") || !strings.Contains(tc.Text, "(task=2)") {
+		t.Fatalf("triage prompt = %q", tc.Text)
+	}
+}
