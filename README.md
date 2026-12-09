@@ -50,6 +50,8 @@ claude mcp add artex \
 
 内訳：**read 27 ＋ control 8 ＋ config 2 ＋ triage 3 ＋ converse 5 ＋ admin 9 ＋ destructive 8**。read は常時有効、それ以外は `ARTEX_MCP_MODE` / `ARTEX_ALLOW_DESTRUCTIVE` で有効化します。各グループの引数・注意は下の節を参照。
 
+有効化した分だけ登録されます。例：`ARTEX_MCP_MODE=read,converse,admin,control,config,triage`（destructive 無し）で **54 ツール**、`ARTEX_ALLOW_DESTRUCTIVE=1` を加えると **62 ツール**（全量）。既定の `read` のみなら 18 ツール。
+
 | ツール | グループ | Artex API |
 |---|---|---|
 | `health` | read | `GET /api/health` |
