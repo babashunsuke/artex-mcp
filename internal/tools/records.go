@@ -11,6 +11,8 @@ import (
 
 var errIDRequired = errors.New("id is required")
 
+var errNoFields = errors.New("pass at least one field to change")
+
 type listCommandsIn struct {
 	Task        string `json:"task,omitempty" jsonschema:"only commands of this task id"`
 	Query       string `json:"q,omitempty" jsonschema:"keyword matched against the command and its output"`
@@ -68,7 +70,7 @@ func registerRecords(s *mcp.Server, d *Deps) {
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "list_activity",
+		Name: "list_activity",
 		Description: "List a task's activity timeline (agent messages, tool calls and results) for one session, newest page first; page back with before. " +
 			"The default 'main' segment is empty for autonomous planner-driven tasks; when no session is given and 'main' is empty, this falls back to 'plan'.",
 		Annotations: readOnly("List activity"),

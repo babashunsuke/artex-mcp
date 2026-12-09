@@ -79,6 +79,10 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 		"POST /api/llm/profiles/active":             `{"ok":true}`,
 		"POST /api/llm/test":                        `{"ok":true,"latency_ms":42}`,
 		"PUT /api/tasks/2/llm":                      `{"ok":true,"active_llm_profile_id":5}`,
+		"POST /api/notify/channels":                 `{"id":"3","name":"ci","kind":"webhook","config":{"url":"***"}}`,
+		"PATCH /api/notify/channels/3":              `{"id":"3","enabled":false}`,
+		"POST /api/llm/profiles":                    `{"id":2}`,
+		"POST /api/tools/custom":                    `{"key":"myscan"}`,
 	}
 	canned := map[string]string{
 		"/api/tasks": `{"active":"2","tasks":[
@@ -837,8 +841,8 @@ func TestSendAndStopConversation(t *testing.T) {
 func TestAdminModeGatingAndTools(t *testing.T) {
 	_, cs := newSession(t, config.ModeAdmin)
 	res, _ := cs.ListTools(context.Background(), nil)
-	if len(res.Tools) != 32 { // 27 read + 5 admin
-		t.Fatalf("read+admin tools = %d, want 32", len(res.Tools))
+	if len(res.Tools) != 36 { // 27 read + 9 admin
+		t.Fatalf("read+admin tools = %d, want 36", len(res.Tools))
 	}
 
 	f, cs := newSession(t, config.ModeAdmin)
@@ -881,5 +885,77 @@ func TestSetTaskLLMBody(t *testing.T) {
 	}
 	if f.body("PUT /api/tasks/2/llm") != `{"active_llm_profile_id":5,"llm_profile_ids":[5,6]}` {
 		t.Fatalf("set_task_llm body = %q", f.body("PUT /api/tasks/2/llm"))
+	}
+}
+
+func TestAddNotifyChannelValidatesAndSends(t *testing.T) {
+	f, cs := newSession(t, config.ModeAdmin)
+	if _, isErr := call(t, cs, "add_notify_channel", map[string]any{"kind": "webhook"}); !isErr {
+		t.Fatal("add_notify_channel without name should error")
+	}
+	out, isErr := call(t, cs, "add_notify_channel", map[string]any{
+		"name": "ci", "kind": "webhook", "config": map[string]any{"url": "https://h/x"},
+	})
+	if isErr {
+		t.Fatal(out)
+	}
+	b := f.body("POST /api/notify/channels")
+	if !strings.Contains(b, `"name":"ci"`) || !strings.Contains(b, `"kind":"webhook"`) ||
+		!strings.Contains(b, `"enabled":true`) || !strings.Contains(b, `"url":"https://h/x"`) {
+		t.Fatalf("create body = %q", b)
+	}
+	if !strings.Contains(out, `"tool": "test_notify_channel"`) {
+		t.Fatalf("missing next step: %s", out)
+	}
+}
+
+func TestUpdateNotifyChannelRequiresField(t *testing.T) {
+	f, cs := newSession(t, config.ModeAdmin)
+	if _, isErr := call(t, cs, "update_notify_channel", map[string]any{"id": "3"}); !isErr {
+		t.Fatal("update with no fields should error")
+	}
+	if out, isErr := call(t, cs, "update_notify_channel", map[string]any{"id": "3", "enabled": false}); isErr {
+		t.Fatal(out)
+	}
+	if f.body("PATCH /api/notify/channels/3") != `{"enabled":false}` {
+		t.Fatalf("patch body = %q", f.body("PATCH /api/notify/channels/3"))
+	}
+}
+
+func TestAddLLMProfileBody(t *testing.T) {
+	f, cs := newSession(t, config.ModeAdmin)
+	if _, isErr := call(t, cs, "add_llm_profile", map[string]any{"name": "p", "model": "m"}); !isErr {
+		t.Fatal("add_llm_profile without base_url should error")
+	}
+	out, isErr := call(t, cs, "add_llm_profile", map[string]any{
+		"name": "p", "base_url": "http://h/v1", "model": "m", "api_key": "sk-123",
+	})
+	if isErr {
+		t.Fatal(out)
+	}
+	b := f.body("POST /api/llm/profiles")
+	if !strings.Contains(b, `"format":"openai"`) || !strings.Contains(b, `"api_key":"sk-123"`) {
+		t.Fatalf("profile body = %q", b)
+	}
+	if strings.Contains(b, "max_tokens_field") {
+		t.Fatalf("max_tokens_field should be left to the server: %q", b)
+	}
+}
+
+func TestAddCustomToolRequiresExec(t *testing.T) {
+	f, cs := newSession(t, config.ModeAdmin)
+	if _, isErr := call(t, cs, "add_custom_tool", map[string]any{"key": "myscan", "kind": "command"}); !isErr {
+		t.Fatal("add_custom_tool without exec should error")
+	}
+	out, isErr := call(t, cs, "add_custom_tool", map[string]any{
+		"key": "myscan", "kind": "command", "description": "run x",
+		"exec": map[string]any{"command": "echo hi"},
+	})
+	if isErr {
+		t.Fatal(out)
+	}
+	b := f.body("POST /api/tools/custom")
+	if !strings.Contains(b, `"key":"myscan"`) || !strings.Contains(b, `"command":"echo hi"`) || !strings.Contains(b, `"enabled":true`) {
+		t.Fatalf("custom tool body = %q", b)
 	}
 }
