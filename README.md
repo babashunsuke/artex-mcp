@@ -3,7 +3,7 @@
 Artex（ペネトレーションテストツール）の実行結果を、MCP 対応の AI クライアント（Claude Code など）から参照するための stdio MCP サーバーです。
 Artex の REST API を HTTP で呼ぶだけで、Artex 本体のコードには依存も変更もしません。
 
-フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去・自己更新など）は意図的に未実装です。
+フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）・2c（Finding 運用）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` / `triage` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去・自己更新など）は意図的に未実装です。
 
 ## ビルド
 
@@ -91,6 +91,16 @@ claude mcp add artex \
 | `set_agent_mcp_visibility` | `PUT /api/agents/{key}/visibility` | 指定した次元（mcp / skill）だけ置換。省略側は現状を GET して保持（誤消去防止） |
 
 `set_setting` の許可キー: `traffic_capture`, `agent_traffic_binding`, `llm_record`, `web_search_enabled`, `task_concurrency_enabled`, `llm_pool_enabled`, `constraints_inject_planner`, `constraints_inject_worker`, `noa_compaction`, `notify_enabled`, `workers`, `task_concurrency_limit`。
+
+## Finding 運用ツール（triage モード・3 個）
+
+`ARTEX_MCP_MODE` に `triage` を含めたときだけ登録されます。
+
+| ツール | Artex API | 備考 |
+|---|---|---|
+| `update_finding` | `PATCH /api/exploration/findings/{id}` | status / severity / name / vulnclass を変更（enum 検証、最低 1 つ必須） |
+| `request_finding_retest` | `POST /api/exploration/findings/{id}/retests` | 再現性の再検査を開始 |
+| `deepen_finding` | `POST /api/exploration/findings/{id}/deepen` | 指定方針で追加調査を起動 |
 
 ## 出力の調整
 

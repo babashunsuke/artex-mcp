@@ -56,6 +56,9 @@ func Register(s *mcp.Server, d *Deps, modes []string) error {
 	if has(config.ModeConfig) {
 		registerConfig(s, d)
 	}
+	if has(config.ModeTriage) {
+		registerTriage(s, d)
+	}
 	return nil
 }
 

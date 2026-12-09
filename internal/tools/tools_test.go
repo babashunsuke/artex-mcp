@@ -57,14 +57,16 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 	f := &fakeArtex{queries: map[string]string{}, bodies: map[string]string{}}
 	// canned write responses, keyed by "METHOD path".
 	writeResp := map[string]string{
-		"POST /api/tasks":                         `{"id":"9","name":"x","status":"created"}`,
-		"POST /api/tasks/9/control":               `{"id":"9","status":"paused"}`,
-		"POST /api/active":                        `{"active":"9"}`,
-		"POST /api/tasks/9/goals":                 `{"id":"9","goals_total":1}`,
-		"POST /api/tasks/9/intents/rerun-blocked": `{"reopened":2}`,
-		"POST /api/tasks/9/intents/7/rerun":       `{"reopened":true}`,
-		"PUT /api/settings":                       `{"traffic_capture":true}`,
-		"PUT /api/agents/worker/visibility":       `{"mcp":[1,2],"skill":["recon"]}`,
+		"POST /api/tasks":                           `{"id":"9","name":"x","status":"created"}`,
+		"POST /api/tasks/9/control":                 `{"id":"9","status":"paused"}`,
+		"POST /api/active":                          `{"active":"9"}`,
+		"POST /api/tasks/9/goals":                   `{"id":"9","goals_total":1}`,
+		"POST /api/tasks/9/intents/rerun-blocked":   `{"reopened":2}`,
+		"POST /api/tasks/9/intents/7/rerun":         `{"reopened":true}`,
+		"PUT /api/settings":                         `{"traffic_capture":true}`,
+		"PUT /api/agents/worker/visibility":         `{"mcp":[1,2],"skill":["recon"]}`,
+		"PATCH /api/exploration/findings/10":        `{"id":"10","status":"confirmed"}`,
+		"POST /api/exploration/findings/10/retests": `{"retest_id":1,"status":"queued"}`,
 	}
 	canned := map[string]string{
 		"/api/tasks": `{"active":"2","tasks":[
@@ -529,5 +531,59 @@ func TestSetAgentVisibilityMergesOmittedDimension(t *testing.T) {
 	// passing neither is refused.
 	if _, isErr := call(t, cs, "set_agent_mcp_visibility", map[string]any{"agent": "worker"}); !isErr {
 		t.Fatal("omitting both dimensions should error")
+	}
+}
+
+func TestTriageModeGatingAndCount(t *testing.T) {
+	_, cs := newSession(t, config.ModeTriage)
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tools) != 21 { // 18 read + 3 triage
+		t.Fatalf("read+triage tools = %d, want 21", len(res.Tools))
+	}
+	// everything: 18 + 8 control + 2 config + 3 triage = 31.
+	_, cs = newSession(t, config.ModeControl, config.ModeConfig, config.ModeTriage)
+	res, _ = cs.ListTools(context.Background(), nil)
+	if len(res.Tools) != 31 {
+		t.Fatalf("all modes tools = %d, want 31", len(res.Tools))
+	}
+}
+
+func TestUpdateFindingValidatesAndSends(t *testing.T) {
+	f, cs := newSession(t, config.ModeTriage)
+	// an invalid status is rejected before any request.
+	if _, isErr := call(t, cs, "update_finding", map[string]any{"id": "10", "status": "bogus"}); !isErr {
+		t.Fatal("invalid status should be rejected")
+	}
+	// no fields at all is rejected.
+	if _, isErr := call(t, cs, "update_finding", map[string]any{"id": "10"}); !isErr {
+		t.Fatal("update with no fields should be rejected")
+	}
+	// a valid status is PATCHed.
+	out, isErr := call(t, cs, "update_finding", map[string]any{"id": "10", "status": "confirmed"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if f.body("PATCH /api/exploration/findings/10") != `{"status":"confirmed"}` {
+		t.Fatalf("patch body = %q", f.body("PATCH /api/exploration/findings/10"))
+	}
+	if !strings.Contains(out, `"tool": "get_finding"`) {
+		t.Fatalf("missing next-step hint: %s", out)
+	}
+}
+
+func TestRequestRetestOmitsEmptyNotes(t *testing.T) {
+	f, cs := newSession(t, config.ModeTriage)
+	out, isErr := call(t, cs, "request_finding_retest", map[string]any{"id": "10"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if got := f.body("POST /api/exploration/findings/10/retests"); got != `{}` {
+		t.Fatalf("retest body = %q, want {}", got)
+	}
+	if !strings.Contains(out, `"status": "queued"`) {
+		t.Fatalf("retest result = %s", out)
 	}
 }

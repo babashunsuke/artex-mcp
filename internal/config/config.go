@@ -18,10 +18,11 @@ const (
 	ModeRead    = "read"
 	ModeControl = "control"
 	ModeConfig  = "config"
+	ModeTriage  = "triage"
 )
 
 // knownModes are the tool groups ARTEX_MCP_MODE may name.
-var knownModes = map[string]bool{ModeRead: true, ModeControl: true, ModeConfig: true}
+var knownModes = map[string]bool{ModeRead: true, ModeControl: true, ModeConfig: true, ModeTriage: true}
 
 // Config holds everything artex-mcp needs to reach the Artex server.
 type Config struct {
@@ -116,12 +117,12 @@ func parseModes(raw string) ([]string, error) {
 			continue
 		}
 		if !knownModes[m] {
-			return nil, fmt.Errorf("ARTEX_MCP_MODE %q is not a known mode (read, control, config)", m)
+			return nil, fmt.Errorf("ARTEX_MCP_MODE %q is not a known mode (read, control, config, triage)", m)
 		}
 		set[m] = true
 	}
 	out := []string{ModeRead}
-	for _, m := range []string{ModeControl, ModeConfig} {
+	for _, m := range []string{ModeControl, ModeConfig, ModeTriage} {
 		if set[m] {
 			out = append(out, m)
 		}
