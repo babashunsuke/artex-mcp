@@ -32,6 +32,11 @@ type Config struct {
 	Timeout  time.Duration // ARTEX_TIMEOUT
 	MaxChars int           // ARTEX_MAX_CHARS: upper bound on one tool result's text
 	Modes    []string      // ARTEX_MCP_MODE: read is always present
+
+	// AllowDestructive is the first of the destructive double gate: when false,
+	// the delete/purge tools are not registered at all. The second gate is each
+	// such tool's confirm argument, which must match its target.
+	AllowDestructive bool // ARTEX_ALLOW_DESTRUCTIVE
 }
 
 // HasMode reports whether group m is enabled.
@@ -104,7 +109,17 @@ func Load(getenv func(string) string, readFile func(string) ([]byte, error)) (Co
 		return Config{}, err
 	}
 	c.Modes = modes
+	c.AllowDestructive = truthy(getenv("ARTEX_ALLOW_DESTRUCTIVE"))
 	return c, nil
+}
+
+// truthy reports whether an env flag is set to an affirmative value.
+func truthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // parseModes splits ARTEX_MCP_MODE (comma-separated), always includes read,

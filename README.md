@@ -3,7 +3,7 @@
 Artex（ペネトレーションテストツール）の実行結果を、MCP 対応の AI クライアント（Claude Code など）から参照するための stdio MCP サーバーです。
 Artex の REST API を HTTP で呼ぶだけで、Artex 本体のコードには依存も変更もしません。
 
-フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）・2c（Finding 運用）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` / `triage` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去・自己更新など）は意図的に未実装です。
+フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）・2c（Finding 運用）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` / `triage` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去）は**二重ゲート**（`ARTEX_ALLOW_DESTRUCTIVE=1` ＋ 各ツールの `confirm` 一致）でのみ使えます。自己更新や GC などは未実装のままです。
 
 ## ビルド
 
@@ -23,6 +23,7 @@ go test ./...
 | `ARTEX_TIMEOUT` | `30s` | HTTP タイムアウト |
 | `ARTEX_MAX_CHARS` | `20000` | 1 回のツール結果の最大文字数 |
 | `ARTEX_MCP_MODE` | `read` | 有効にするツール群。カンマ区切りの加算式（`read` は常に有効）。例 `read,control` |
+| `ARTEX_ALLOW_DESTRUCTIVE` | （未設定） | `1`/`true` で破壊的ツール（削除・一括消去）を登録する。二重ゲートの 1 つめ |
 
 接続確認:
 
@@ -105,6 +106,19 @@ claude mcp add artex \
 | `update_finding` | `PATCH /api/exploration/findings/{id}` | status / severity / name / vulnclass を変更（enum 検証、最低 1 つ必須） |
 | `request_finding_retest` | `POST /api/exploration/findings/{id}/retests` | 再現性の再検査を開始 |
 | `deepen_finding` | `POST /api/exploration/findings/{id}/deepen` | 指定方針で追加調査を起動 |
+
+## 破壊的ツール（二重ゲート・4 個）
+
+`ARTEX_ALLOW_DESTRUCTIVE=1`（1 つめのゲート）で登録され、さらに各ツールの `confirm` 引数が対象と一致したときだけ実行されます（2 つめのゲート）。モードとは独立で、取り消しできません。
+
+| ツール | Artex API | `confirm` に渡す値 |
+|---|---|---|
+| `delete_task` | `DELETE /api/tasks/{id}` | タスク id |
+| `delete_finding` | `DELETE /api/exploration/findings/{id}` | finding id（通常は `update_finding` で false_positive 等にする方が無難） |
+| `delete_llm_records` | `DELETE /api/llm/records?task={id}` | タスク id |
+| `delete_all_traffic` | `DELETE /api/traffic/all` | 完全一致の語句 `DELETE ALL TRAFFIC` |
+
+いずれも `destructiveHint` 付きで、対応クライアントは実行前に警告できます。タスク/Finding の削除以外（GC・自己更新・企業/エージェント/カスタムツールの削除）は未実装です。
 
 ## 出力の調整
 

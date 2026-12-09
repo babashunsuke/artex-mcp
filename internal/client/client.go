@@ -118,6 +118,12 @@ func (c *Client) Get(ctx context.Context, path string, q Query) ([]byte, string,
 // a non-JSON 2xx body is returned under "response". It re-logs in once on 401,
 // exactly like the read path.
 func (c *Client) SendJSON(ctx context.Context, method, path string, body any) (any, error) {
+	return c.SendJSONQuery(ctx, method, path, nil, body)
+}
+
+// SendJSONQuery is SendJSON with URL query parameters (for endpoints that take
+// the target in the query string, e.g. DELETE /api/llm/records?task=...).
+func (c *Client) SendJSONQuery(ctx context.Context, method, path string, q Query, body any) (any, error) {
 	var payload []byte
 	if body != nil {
 		var err error
@@ -125,7 +131,7 @@ func (c *Client) SendJSON(ctx context.Context, method, path string, body any) (a
 			return nil, fmt.Errorf("artex %s %s: encode body: %w", method, path, err)
 		}
 	}
-	raw, _, err := c.authed(ctx, method, path, nil, payload)
+	raw, _, err := c.authed(ctx, method, path, q, payload)
 	if err != nil {
 		return nil, err
 	}

@@ -77,10 +77,10 @@ func main() {
 
 	server := mcp.NewServer(&mcp.Implementation{Name: "artex-mcp", Version: version},
 		&mcp.ServerOptions{Instructions: instructions})
-	if err := tools.Register(server, &tools.Deps{API: c, MaxChars: cfg.MaxChars}, cfg.Modes); err != nil {
+	if err := tools.Register(server, &tools.Deps{API: c, MaxChars: cfg.MaxChars, AllowDestructive: cfg.AllowDestructive}, cfg.Modes); err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("serving %s (modes=%s) over stdio", cfg.BaseURL, strings.Join(cfg.Modes, ","))
+	log.Printf("serving %s (modes=%s destructive=%t) over stdio", cfg.BaseURL, strings.Join(cfg.Modes, ","), cfg.AllowDestructive)
 	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}

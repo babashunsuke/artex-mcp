@@ -23,12 +23,14 @@ type API interface {
 	GetJSON(ctx context.Context, path string, q client.Query) (any, error)
 	Get(ctx context.Context, path string, q client.Query) ([]byte, string, error)
 	SendJSON(ctx context.Context, method, path string, body any) (any, error)
+	SendJSONQuery(ctx context.Context, method, path string, q client.Query, body any) (any, error)
 }
 
 // Deps carries the shared state every tool handler uses.
 type Deps struct {
-	API      API
-	MaxChars int // cap on one result's text
+	API              API
+	MaxChars         int  // cap on one result's text
+	AllowDestructive bool // register the delete/purge tools (first destructive gate)
 }
 
 // Register adds the tool groups named in modes to s. read is always registered;
@@ -59,6 +61,11 @@ func Register(s *mcp.Server, d *Deps, modes []string) error {
 	if has(config.ModeTriage) {
 		registerTriage(s, d)
 	}
+	// Destructive tools are gated by their own flag, not a mode, and each also
+	// requires a matching confirm argument at call time (the second gate).
+	if d.AllowDestructive {
+		registerDestructive(s, d)
+	}
 	return nil
 }
 
@@ -69,11 +76,17 @@ func readOnly(title string) *mcp.ToolAnnotations {
 }
 
 // writeTool is the annotation set for tools that change Artex state. They are
-// never idempotent by default and are not read-only; destructive operations are
-// out of scope for Phase 2a and are not registered at all.
+// never idempotent by default and are not read-only.
 func writeTool(title string) *mcp.ToolAnnotations {
 	f := false
 	return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: false, OpenWorldHint: &f}
+}
+
+// destructiveTool annotates a tool that deletes or purges data: not read-only,
+// and flagged destructive so capable clients warn before running it.
+func destructiveTool(title string) *mcp.ToolAnnotations {
+	f, tr := false, true
+	return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: false, DestructiveHint: &tr, OpenWorldHint: &f}
 }
 
 // text wraps s as a successful tool result.

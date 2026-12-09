@@ -67,6 +67,10 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 		"PUT /api/agents/worker/visibility":         `{"mcp":[1,2],"skill":["recon"]}`,
 		"PATCH /api/exploration/findings/10":        `{"id":"10","status":"confirmed"}`,
 		"POST /api/exploration/findings/10/retests": `{"retest_id":1,"status":"queued"}`,
+		"DELETE /api/tasks/9":                       `{"deleted":true,"id":9}`,
+		"DELETE /api/exploration/findings/10":       `{"deleted":true,"id":10}`,
+		"DELETE /api/llm/records":                   `{"deleted":5}`,
+		"DELETE /api/traffic/all":                   `{"deleted":100,"reclaimed":1234}`,
 	}
 	canned := map[string]string{
 		"/api/tasks": `{"active":"2","tasks":[
@@ -115,6 +119,7 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 			w.WriteHeader(401)
 			return
 		}
+		f.record(r)
 		raw, _ := io.ReadAll(r.Body)
 		f.recordBody(r, string(raw))
 		if resp, ok := writeResp[r.Method+" "+r.URL.Path]; ok {
@@ -135,8 +140,18 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 		t.Fatal(err)
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "artex-mcp-test"}, nil)
-	modes := append([]string{config.ModeRead}, extraModes...)
-	if err := Register(s, &Deps{API: c, MaxChars: 20000}, modes); err != nil {
+	// "destructive" is a test pseudo-mode: it sets the AllowDestructive flag
+	// rather than a real mode.
+	modes := []string{config.ModeRead}
+	allowDestructive := false
+	for _, m := range extraModes {
+		if m == "destructive" {
+			allowDestructive = true
+			continue
+		}
+		modes = append(modes, m)
+	}
+	if err := Register(s, &Deps{API: c, MaxChars: 20000, AllowDestructive: allowDestructive}, modes); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -585,5 +600,79 @@ func TestRequestRetestOmitsEmptyNotes(t *testing.T) {
 	}
 	if !strings.Contains(out, `"status": "queued"`) {
 		t.Fatalf("retest result = %s", out)
+	}
+}
+
+func TestDestructiveGatedByFlag(t *testing.T) {
+	// Without the flag, delete tools are absent even in every write mode.
+	_, cs := newSession(t, config.ModeControl, config.ModeConfig, config.ModeTriage)
+	res, _ := cs.ListTools(context.Background(), nil)
+	for _, tool := range res.Tools {
+		if strings.HasPrefix(tool.Name, "delete_") {
+			t.Fatalf("%s must not appear without ARTEX_ALLOW_DESTRUCTIVE", tool.Name)
+		}
+	}
+	// With the flag, the 4 delete/purge tools appear and are flagged destructive.
+	_, cs = newSession(t, "destructive")
+	res, _ = cs.ListTools(context.Background(), nil)
+	if len(res.Tools) != 22 { // 18 read + 4 destructive
+		t.Fatalf("read+destructive tools = %d, want 22", len(res.Tools))
+	}
+	for _, tool := range res.Tools {
+		if tool.Name == "delete_task" {
+			if tool.Annotations == nil || tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint {
+				t.Fatal("delete_task must carry DestructiveHint")
+			}
+		}
+	}
+}
+
+func TestDestructiveRequiresConfirm(t *testing.T) {
+	f, cs := newSession(t, "destructive")
+	// wrong confirm → refused, nothing sent.
+	if _, isErr := call(t, cs, "delete_task", map[string]any{"id": "9", "confirm": "nope"}); !isErr {
+		t.Fatal("delete_task with wrong confirm should be refused")
+	}
+	if f.body("DELETE /api/tasks/9") != "" {
+		t.Fatal("no DELETE should have been sent on a failed confirm")
+	}
+	// matching confirm → sent.
+	out, isErr := call(t, cs, "delete_task", map[string]any{"id": "9", "confirm": "9"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if !strings.Contains(out, `"deleted": true`) {
+		t.Fatalf("delete_task result = %s", out)
+	}
+}
+
+func TestDeleteLLMRecordsSendsTaskQuery(t *testing.T) {
+	f, cs := newSession(t, "destructive")
+	out, isErr := call(t, cs, "delete_llm_records", map[string]any{"task": "9", "confirm": "9"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if f.query("/api/llm/records") != "task=9" {
+		t.Fatalf("llm purge query = %q, want task=9", f.query("/api/llm/records"))
+	}
+	if !strings.Contains(out, `"deleted": 5`) {
+		t.Fatalf("llm purge result = %s", out)
+	}
+}
+
+func TestDeleteAllTrafficRequiresPhrase(t *testing.T) {
+	f, cs := newSession(t, "destructive")
+	if _, isErr := call(t, cs, "delete_all_traffic", map[string]any{"confirm": "9"}); !isErr {
+		t.Fatal("delete_all_traffic needs the exact phrase")
+	}
+	if f.body("DELETE /api/traffic/all") != "" {
+		t.Fatal("no purge should be sent on a wrong phrase")
+	}
+	out, isErr := call(t, cs, "delete_all_traffic", map[string]any{"confirm": "DELETE ALL TRAFFIC"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if !strings.Contains(out, `"deleted": 100`) {
+		t.Fatalf("purge result = %s", out)
 	}
 }
