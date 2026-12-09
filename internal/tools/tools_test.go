@@ -74,6 +74,11 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 		"POST /api/conversations":                   `{"id":"c1","agent_key":"mainagent","title":"chat"}`,
 		"POST /api/conversations/c1/messages":       `{"status":"running"}`,
 		"POST /api/conversations/c1/stop":           `{"status":"stopping"}`,
+		"POST /api/notify/channels/1/test":          `{"ok":true,"sent":true}`,
+		"POST /api/notify/deliveries/7/retry":       `{"ok":true}`,
+		"POST /api/llm/profiles/active":             `{"ok":true}`,
+		"POST /api/llm/test":                        `{"ok":true,"latency_ms":42}`,
+		"PUT /api/tasks/2/llm":                      `{"ok":true,"active_llm_profile_id":5}`,
 	}
 	canned := map[string]string{
 		"/api/tasks": `{"active":"2","tasks":[
@@ -826,5 +831,55 @@ func TestSendAndStopConversation(t *testing.T) {
 	}
 	if !strings.Contains(f.body("POST /api/conversations/c1/stop"), "") {
 		t.Fatal("stop should have been called")
+	}
+}
+
+func TestAdminModeGatingAndTools(t *testing.T) {
+	_, cs := newSession(t, config.ModeAdmin)
+	res, _ := cs.ListTools(context.Background(), nil)
+	if len(res.Tools) != 32 { // 27 read + 5 admin
+		t.Fatalf("read+admin tools = %d, want 32", len(res.Tools))
+	}
+
+	f, cs := newSession(t, config.ModeAdmin)
+
+	// test_notify_channel needs an id and posts to the test subroute.
+	if _, isErr := call(t, cs, "test_notify_channel", map[string]any{}); !isErr {
+		t.Fatal("test_notify_channel without id should error")
+	}
+	if out, isErr := call(t, cs, "test_notify_channel", map[string]any{"id": "1"}); isErr {
+		t.Fatal(out)
+	}
+
+	// set_active_llm_profile rejects a zero id and sends {"id":N}.
+	if _, isErr := call(t, cs, "set_active_llm_profile", map[string]any{}); !isErr {
+		t.Fatal("set_active_llm_profile without id should error")
+	}
+	if out, isErr := call(t, cs, "set_active_llm_profile", map[string]any{"id": 5}); isErr {
+		t.Fatal(out)
+	}
+	if f.body("POST /api/llm/profiles/active") != `{"id":5}` {
+		t.Fatalf("activate body = %q", f.body("POST /api/llm/profiles/active"))
+	}
+
+	// test_llm reuses the stored profile; only profile_id is sent when no model.
+	if out, isErr := call(t, cs, "test_llm", map[string]any{"profile_id": 5}); isErr {
+		t.Fatal(out)
+	}
+	if f.body("POST /api/llm/test") != `{"profile_id":5}` {
+		t.Fatalf("test_llm body = %q", f.body("POST /api/llm/test"))
+	}
+}
+
+func TestSetTaskLLMBody(t *testing.T) {
+	f, cs := newSession(t, config.ModeAdmin)
+	if _, isErr := call(t, cs, "set_task_llm", map[string]any{"task": "2"}); !isErr {
+		t.Fatal("set_task_llm without profile_ids should error")
+	}
+	if out, isErr := call(t, cs, "set_task_llm", map[string]any{"task": "2", "profile_ids": []any{5, 6}, "active_profile_id": 5}); isErr {
+		t.Fatal(out)
+	}
+	if f.body("PUT /api/tasks/2/llm") != `{"active_llm_profile_id":5,"llm_profile_ids":[5,6]}` {
+		t.Fatalf("set_task_llm body = %q", f.body("PUT /api/tasks/2/llm"))
 	}
 }

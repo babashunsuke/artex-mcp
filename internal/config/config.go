@@ -20,10 +20,11 @@ const (
 	ModeConfig   = "config"
 	ModeTriage   = "triage"
 	ModeConverse = "converse"
+	ModeAdmin    = "admin"
 )
 
 // knownModes are the tool groups ARTEX_MCP_MODE may name.
-var knownModes = map[string]bool{ModeRead: true, ModeControl: true, ModeConfig: true, ModeTriage: true, ModeConverse: true}
+var knownModes = map[string]bool{ModeRead: true, ModeControl: true, ModeConfig: true, ModeTriage: true, ModeConverse: true, ModeAdmin: true}
 
 // Config holds everything artex-mcp needs to reach the Artex server.
 type Config struct {
@@ -138,7 +139,7 @@ func parseModes(raw string) ([]string, error) {
 		set[m] = true
 	}
 	out := []string{ModeRead}
-	for _, m := range []string{ModeControl, ModeConfig, ModeTriage, ModeConverse} {
+	for _, m := range []string{ModeControl, ModeConfig, ModeTriage, ModeConverse, ModeAdmin} {
 		if set[m] {
 			out = append(out, m)
 		}

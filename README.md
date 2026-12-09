@@ -3,9 +3,9 @@
 Artex（ペネトレーションテストツール）の実行結果を、MCP 対応の AI クライアント（Claude Code など）から参照するための stdio MCP サーバーです。
 Artex の REST API を HTTP で呼ぶだけで、Artex 本体のコードには依存も変更もしません。
 
-フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）・2c（Finding 運用）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` / `triage` / `converse` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去）は**二重ゲート**（`ARTEX_ALLOW_DESTRUCTIVE=1` ＋ 各ツールの `confirm` 一致）でのみ使えます。自己更新や GC などは未実装のままです。
+フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）・2c（Finding 運用）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` / `triage` / `converse` / `admin` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去）は**二重ゲート**（`ARTEX_ALLOW_DESTRUCTIVE=1` ＋ 各ツールの `confirm` 一致）でのみ使えます。自己更新や GC などは未実装のままです。
 
-> 動作確認済み: Artex 0.3.15 に対し全 49 ツールを実機検証（読み取り・書き込み系は 2xx と `_hint`/`_next`、破壊的系は confirm 二重ゲートの拒否動作を確認。実データは非改変）。
+> 動作確認済み: Artex 0.3.15 に対し全 54 ツールを実機検証（読み取り・書き込み系は 2xx と `_hint`/`_next`、破壊的系は confirm 二重ゲートの拒否動作を確認。実データは非改変）。
 
 ## ビルド
 
@@ -46,9 +46,9 @@ claude mcp add artex \
 
 書き込みも使う場合は `-e ARTEX_MCP_MODE=read,control,config,triage` を加えます。pi など AGENTS.md を読むクライアント向けには、作業フォルダに置ける操作ガイドのひな型 [`examples/pi-AGENTS.md`](examples/pi-AGENTS.md) を用意しています。
 
-## ツール（全 49 個）
+## ツール（全 54 個）
 
-内訳：**read 27 ＋ control 8 ＋ config 2 ＋ triage 3 ＋ converse 5 ＋ destructive 4**。read は常時有効、それ以外は `ARTEX_MCP_MODE` / `ARTEX_ALLOW_DESTRUCTIVE` で有効化します。各グループの引数・注意は下の節を参照。
+内訳：**read 27 ＋ control 8 ＋ config 2 ＋ triage 3 ＋ converse 5 ＋ admin 5 ＋ destructive 4**。read は常時有効、それ以外は `ARTEX_MCP_MODE` / `ARTEX_ALLOW_DESTRUCTIVE` で有効化します。各グループの引数・注意は下の節を参照。
 
 | ツール | グループ | Artex API |
 |---|---|---|
@@ -97,6 +97,11 @@ claude mcp add artex \
 | `start_conversation` | converse | `POST /api/conversations` |
 | `send_conversation_message` | converse | `POST /api/conversations/{id}/messages`（エージェントが実行される） |
 | `stop_conversation` | converse | `POST /api/conversations/{id}/stop` |
+| `test_notify_channel` | admin | `POST /api/notify/channels/{id}/test` |
+| `retry_delivery` | admin | `POST /api/notify/deliveries/{id}/retry` |
+| `set_active_llm_profile` | admin | `POST /api/llm/profiles/active` |
+| `test_llm` | admin | `POST /api/llm/test`（保存プロファイルのキーを再利用） |
+| `set_task_llm` | admin | `PUT /api/tasks/{id}/llm` |
 | `delete_task` | destructive | `DELETE /api/tasks/{id}`（二重ゲート） |
 | `delete_finding` | destructive | `DELETE /api/exploration/findings/{id}`（二重ゲート） |
 | `delete_llm_records` | destructive | `DELETE /api/llm/records?task={id}`（二重ゲート） |
@@ -154,6 +159,20 @@ read グループは `export_findings` 以外すべて `readOnlyHint` 付きで�
 | `stop_conversation` | `POST /api/conversations/{id}/stop` | 実行中の生成を停止 |
 
 > 補足: Artex の「side-question（곁질문/btw）」は人間が答える HITL ではなく**別の LLM が自動回答**する内部機構のため、MCP ツール化していません。
+
+## 管理ツール（admin モード・5 個）
+
+`ARTEX_MCP_MODE` に `admin` を含めたときだけ登録されます。**新しいシークレットを渡さない運用系の書き込み**に限定しています。
+
+| ツール | Artex API | 備考 |
+|---|---|---|
+| `test_notify_channel` | `POST /api/notify/channels/{id}/test` | 既存チャネルにテスト通知 |
+| `retry_delivery` | `POST /api/notify/deliveries/{id}/retry` | 失敗した配信を再送 |
+| `set_active_llm_profile` | `POST /api/llm/profiles/active` | 既存プロファイルをアクティブ化 |
+| `test_llm` | `POST /api/llm/test` | 保存プロファイルの接続確認（保存キーを再利用し、鍵は渡さない） |
+| `set_task_llm` | `PUT /api/tasks/{id}/llm` | タスクに既存プロファイルを割り当て |
+
+> 意図的に未実装: チャネル/LLM プロファイル/カスタムツールの**新規作成・更新**（`POST /api/notify/channels`、`POST /api/llm/profiles`、`POST/PUT /api/tools/custom` など）。これらは API キー等のシークレットや複雑なスキーマを MCP 越しに渡すため、別途の承認のうえで追加予定。
 
 ## 破壊的ツール（二重ゲート・4 個）
 
