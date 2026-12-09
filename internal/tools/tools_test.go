@@ -71,6 +71,10 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 		"DELETE /api/exploration/findings/10":       `{"deleted":true,"id":10}`,
 		"DELETE /api/llm/records":                   `{"deleted":5}`,
 		"DELETE /api/traffic/all":                   `{"deleted":100,"reclaimed":1234}`,
+		"DELETE /api/conversations/c1":              `{"deleted":true,"id":"c1"}`,
+		"DELETE /api/notify/channels/3":             `{"deleted":true,"id":"3"}`,
+		"DELETE /api/llm/profiles/2":                `{"deleted":true,"id":"2"}`,
+		"DELETE /api/tools/custom/myscan":           `{"deleted":true,"key":"myscan"}`,
 		"POST /api/conversations":                   `{"id":"c1","agent_key":"mainagent","title":"chat"}`,
 		"POST /api/conversations/c1/messages":       `{"status":"running"}`,
 		"POST /api/conversations/c1/stop":           `{"status":"stopping"}`,
@@ -638,8 +642,8 @@ func TestDestructiveGatedByFlag(t *testing.T) {
 	// With the flag, the 4 delete/purge tools appear and are flagged destructive.
 	_, cs = newSession(t, "destructive")
 	res, _ = cs.ListTools(context.Background(), nil)
-	if len(res.Tools) != 31 { // 27 read + 4 destructive
-		t.Fatalf("read+destructive tools = %d, want 31", len(res.Tools))
+	if len(res.Tools) != 35 { // 27 read + 8 destructive
+		t.Fatalf("read+destructive tools = %d, want 35", len(res.Tools))
 	}
 	for _, tool := range res.Tools {
 		if tool.Name == "delete_task" {
@@ -1041,5 +1045,42 @@ func TestPrompts(t *testing.T) {
 	tc, _ = gp.Messages[0].Content.(*mcp.TextContent)
 	if !strings.Contains(tc.Text, "for task 2") || !strings.Contains(tc.Text, "(task=2)") {
 		t.Fatalf("triage prompt = %q", tc.Text)
+	}
+}
+
+func TestDeleteObjectsDoubleGate(t *testing.T) {
+	// without the flag, none of the new deletes exist.
+	_, cs := newSession(t, config.ModeConverse, config.ModeAdmin)
+	res, _ := cs.ListTools(context.Background(), nil)
+	for _, tool := range res.Tools {
+		switch tool.Name {
+		case "delete_conversation", "delete_notify_channel", "delete_llm_profile", "delete_custom_tool":
+			t.Fatalf("%s must not appear without ARTEX_ALLOW_DESTRUCTIVE", tool.Name)
+		}
+	}
+
+	f, cs := newSession(t, "destructive")
+
+	// id-based delete: wrong confirm refused, matching confirm sent.
+	if _, isErr := call(t, cs, "delete_conversation", map[string]any{"id": "c1", "confirm": "no"}); !isErr {
+		t.Fatal("delete_conversation wrong confirm should be refused")
+	}
+	if f.body("DELETE /api/conversations/c1") != "" {
+		t.Fatal("nothing should be sent on a failed confirm")
+	}
+	if out, isErr := call(t, cs, "delete_conversation", map[string]any{"id": "c1", "confirm": "c1"}); isErr {
+		t.Fatal(out)
+	}
+
+	// key-based delete: confirm must equal the key.
+	if _, isErr := call(t, cs, "delete_custom_tool", map[string]any{"key": "myscan", "confirm": "nope"}); !isErr {
+		t.Fatal("delete_custom_tool wrong confirm should be refused")
+	}
+	out, isErr := call(t, cs, "delete_custom_tool", map[string]any{"key": "myscan", "confirm": "myscan"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if !strings.Contains(out, `"deleted": true`) {
+		t.Fatalf("delete_custom_tool result = %s", out)
 	}
 }

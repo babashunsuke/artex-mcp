@@ -19,6 +19,11 @@ type deleteByIDIn struct {
 	Confirm string `json:"confirm" jsonschema:"must exactly equal id; a safety echo so a delete is never accidental"`
 }
 
+type deleteByKeyIn struct {
+	Key     string `json:"key" jsonschema:"the key of the item to delete"`
+	Confirm string `json:"confirm" jsonschema:"must exactly equal key; a safety echo so a delete is never accidental"`
+}
+
 type deleteLLMRecordsIn struct {
 	Task    string `json:"task" jsonschema:"task id whose LLM records to purge"`
 	Confirm string `json:"confirm" jsonschema:"must exactly equal task"`
@@ -108,6 +113,51 @@ func registerDestructive(s *mcp.Server, d *Deps) {
 			return nil, nil, err
 		}
 		v, err := d.API.SendJSON(ctx, http.MethodDelete, "/api/traffic/all", nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		return d.jsonResult(asMap(v))
+	})
+
+	deleteByID := func(name, title, path, noun string) {
+		mcp.AddTool(s, &mcp.Tool{
+			Name: name,
+			Description: "Permanently delete one " + noun + ". DESTRUCTIVE and irreversible. " +
+				"Requires confirm == the " + noun + " id.",
+			Annotations: destructiveTool(title),
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteByIDIn) (*mcp.CallToolResult, any, error) {
+			id, err := seg("id", in.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := confirmMatch(id, in.Confirm); err != nil {
+				return nil, nil, err
+			}
+			v, err := d.API.SendJSON(ctx, http.MethodDelete, path+id, nil)
+			if err != nil {
+				return nil, nil, err
+			}
+			return d.jsonResult(asMap(v))
+		})
+	}
+	deleteByID("delete_conversation", "Delete conversation", "/api/conversations/", "conversation")
+	deleteByID("delete_notify_channel", "Delete notify channel", "/api/notify/channels/", "notification channel")
+	deleteByID("delete_llm_profile", "Delete LLM profile", "/api/llm/profiles/", "LLM profile")
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name: "delete_custom_tool",
+		Description: "Permanently delete one custom tool. DESTRUCTIVE and irreversible. " +
+			"Requires confirm == the tool key.",
+		Annotations: destructiveTool("Delete custom tool"),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in deleteByKeyIn) (*mcp.CallToolResult, any, error) {
+		key, err := seg("key", in.Key)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := confirmMatch(key, in.Confirm); err != nil {
+			return nil, nil, err
+		}
+		v, err := d.API.SendJSON(ctx, http.MethodDelete, "/api/tools/custom/"+key, nil)
 		if err != nil {
 			return nil, nil, err
 		}

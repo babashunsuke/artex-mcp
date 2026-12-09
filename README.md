@@ -5,7 +5,7 @@ Artex の REST API を HTTP で呼ぶだけで、Artex 本体のコードには�
 
 フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）・2c（Finding 運用）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` / `triage` / `converse` / `admin` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去）は**二重ゲート**（`ARTEX_ALLOW_DESTRUCTIVE=1` ＋ 各ツールの `confirm` 一致）でのみ使えます。自己更新や GC などは未実装のままです。
 
-> 動作確認済み: Artex 0.3.15 に対し全 58 ツール＋4 リソース＋3 プロンプトを実機検証（読み取り・書き込み系は 2xx と `_hint`/`_next`、破壊的系は confirm 二重ゲートの拒否動作を確認。実データは非改変）。
+> 動作確認済み: Artex 0.3.15 に対し全 62 ツール＋4 リソース＋3 プロンプトを実機検証（読み取り・書き込み系は 2xx と `_hint`/`_next`、破壊的系は confirm 二重ゲートの拒否動作を確認。実データは非改変）。
 
 ## ビルド
 
@@ -46,9 +46,9 @@ claude mcp add artex \
 
 書き込みも使う場合は `-e ARTEX_MCP_MODE=read,control,config,triage` を加えます。pi など AGENTS.md を読むクライアント向けには、作業フォルダに置ける操作ガイドのひな型 [`examples/pi-AGENTS.md`](examples/pi-AGENTS.md) を用意しています。
 
-## ツール（全 58 個）
+## ツール（全 62 個）
 
-内訳：**read 27 ＋ control 8 ＋ config 2 ＋ triage 3 ＋ converse 5 ＋ admin 9 ＋ destructive 4**。read は常時有効、それ以外は `ARTEX_MCP_MODE` / `ARTEX_ALLOW_DESTRUCTIVE` で有効化します。各グループの引数・注意は下の節を参照。
+内訳：**read 27 ＋ control 8 ＋ config 2 ＋ triage 3 ＋ converse 5 ＋ admin 9 ＋ destructive 8**。read は常時有効、それ以外は `ARTEX_MCP_MODE` / `ARTEX_ALLOW_DESTRUCTIVE` で有効化します。各グループの引数・注意は下の節を参照。
 
 | ツール | グループ | Artex API |
 |---|---|---|
@@ -110,6 +110,10 @@ claude mcp add artex \
 | `delete_finding` | destructive | `DELETE /api/exploration/findings/{id}`（二重ゲート） |
 | `delete_llm_records` | destructive | `DELETE /api/llm/records?task={id}`（二重ゲート） |
 | `delete_all_traffic` | destructive | `DELETE /api/traffic/all`（二重ゲート） |
+| `delete_conversation` | destructive | `DELETE /api/conversations/{id}`（二重ゲート） |
+| `delete_notify_channel` | destructive | `DELETE /api/notify/channels/{id}`（二重ゲート） |
+| `delete_llm_profile` | destructive | `DELETE /api/llm/profiles/{id}`（二重ゲート） |
+| `delete_custom_tool` | destructive | `DELETE /api/tools/custom/{key}`（二重ゲート、confirm=key） |
 
 read グループは `export_findings` 以外すべて `readOnlyHint` 付きです。`export_findings` は `output_path` 指定時にローカルへ新規ファイル（0600）を作るため読み取り専用扱いにしていません（既存ファイルは上書きしません）。control / config / triage は書き込み、destructive は削除・一括消去です。
 
@@ -179,9 +183,9 @@ read グループは `export_findings` 以外すべて `readOnlyHint` 付きで�
 | `add_llm_profile` | `POST /api/llm/profiles` | OpenAI 互換プロファイル作成。`api_key` は保存されるが全文は返らない |
 | `add_custom_tool` | `POST /api/tools/custom` | command/script/http/shell のカスタムツール登録 |
 
-> シークレットの扱い: `api_key` やトークンは**入力時のみ平文**で渡し、Artex が保存・返却時にマスクします（`set_setting` と同方針）。URL は Artex 側の SSRF ガードによりローカル/リンクローカル宛が拒否されます。カスタムツール/LLM プロファイルの**削除**は破壊的ゲート側（`delete_custom_tool` 等）で扱う想定です。
+> シークレットの扱い: `api_key` やトークンは**入力時のみ平文**で渡し、Artex が保存・返却時にマスクします（`set_setting` と同方針）。URL は Artex 側の SSRF ガードによりローカル/リンクローカル宛が拒否されます。カスタムツール/LLM プロファイル/チャネル/会話の**削除**は破壊的ゲート側（`delete_custom_tool` など）で提供します。
 
-## 破壊的ツール（二重ゲート・4 個）
+## 破壊的ツール（二重ゲート・8 個）
 
 `ARTEX_ALLOW_DESTRUCTIVE=1`（1 つめのゲート）で登録され、さらに各ツールの `confirm` 引数が対象と一致したときだけ実行されます（2 つめのゲート）。モードとは独立で、取り消しできません。
 
@@ -191,6 +195,10 @@ read グループは `export_findings` 以外すべて `readOnlyHint` 付きで�
 | `delete_finding` | `DELETE /api/exploration/findings/{id}` | finding id（通常は `update_finding` で false_positive 等にする方が無難） |
 | `delete_llm_records` | `DELETE /api/llm/records?task={id}` | タスク id |
 | `delete_all_traffic` | `DELETE /api/traffic/all` | 完全一致の語句 `DELETE ALL TRAFFIC` |
+| `delete_conversation` | `DELETE /api/conversations/{id}` | 会話 id |
+| `delete_notify_channel` | `DELETE /api/notify/channels/{id}` | チャネル id |
+| `delete_llm_profile` | `DELETE /api/llm/profiles/{id}` | プロファイル id |
+| `delete_custom_tool` | `DELETE /api/tools/custom/{key}` | ツール key |
 
 いずれも `destructiveHint` 付きで、対応クライアントは実行前に警告できます。タスク/Finding の削除以外（GC・自己更新・企業/エージェント/カスタムツールの削除）は未実装です。
 
