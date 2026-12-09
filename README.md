@@ -5,7 +5,7 @@ Artex の REST API を HTTP で呼ぶだけで、Artex 本体のコードには�
 
 フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）・2c（Finding 運用）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` / `triage` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去）は**二重ゲート**（`ARTEX_ALLOW_DESTRUCTIVE=1` ＋ 各ツールの `confirm` 一致）でのみ使えます。自己更新や GC などは未実装のままです。
 
-> 動作確認済み: Artex 0.3.15 に対し全 35 ツールを実機検証（読み取り・書き込み系は 2xx と `_hint`/`_next`、破壊的系は confirm 二重ゲートの拒否動作を確認。実データは非改変）。
+> 動作確認済み: Artex 0.3.15 に対し全 44 ツールを実機検証（読み取り・書き込み系は 2xx と `_hint`/`_next`、破壊的系は confirm 二重ゲートの拒否動作を確認。実データは非改変）。
 
 ## ビルド
 
@@ -46,9 +46,9 @@ claude mcp add artex \
 
 書き込みも使う場合は `-e ARTEX_MCP_MODE=read,control,config,triage` を加えます。pi など AGENTS.md を読むクライアント向けには、作業フォルダに置ける操作ガイドのひな型 [`examples/pi-AGENTS.md`](examples/pi-AGENTS.md) を用意しています。
 
-## ツール（全 35 個）
+## ツール（全 44 個）
 
-内訳：**read 18 ＋ control 8 ＋ config 2 ＋ triage 3 ＋ destructive 4**。read は常時有効、それ以外は `ARTEX_MCP_MODE` / `ARTEX_ALLOW_DESTRUCTIVE` で有効化します。各グループの引数・注意は下の節を参照。
+内訳：**read 27 ＋ control 8 ＋ config 2 ＋ triage 3 ＋ destructive 4**。read は常時有効、それ以外は `ARTEX_MCP_MODE` / `ARTEX_ALLOW_DESTRUCTIVE` で有効化します。各グループの引数・注意は下の節を参照。
 
 | ツール | グループ | Artex API |
 |---|---|---|
@@ -70,6 +70,15 @@ claude mcp add artex \
 | `list_activity` | read | `GET /api/exploration/activity/history`（既定 `main` が空なら `plan` へフォールバック） |
 | `list_llm_records` | read | `GET /api/llm/records`（プロンプト本文は省略） |
 | `get_llm_record` | read | `GET /api/llm/records/{id}` |
+| `list_intents` | read | `GET /api/exploration/intents`（task 省略時はアクティブタスク） |
+| `list_traffic_hosts` | read | `GET /api/traffic/hosts` |
+| `list_agents` | read | `GET /api/agents` |
+| `get_agent` | read | `GET /api/agents/{key}` |
+| `list_notify_channels` | read | `GET /api/notify/channels`（シークレットはマスク） |
+| `list_notify_deliveries` | read | `GET /api/notify/deliveries`（state / event_kind / channel_id で絞り込み） |
+| `llm_pool_status` | read | `GET /api/llm/pool` |
+| `list_llm_profiles` | read | `GET /api/llm/profiles` |
+| `llm_retry_policy` | read | `GET /api/llm/retry-policy` |
 | `create_task` | control | `POST /api/tasks`（`dry_run` 対応） |
 | `control_task` | control | `POST /api/tasks/{id}/control`（pause / resume） |
 | `set_active_task` | control | `POST /api/active` |

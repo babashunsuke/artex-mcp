@@ -86,6 +86,15 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 		"/api/report":                          "# Report\n",
 		"/api/assets":                          `{"assets":[],"count":0,"total":0}`,
 		"/api/agents/worker/visibility":        `{"mcp":[5],"skill":["recon","web"]}`,
+		"/api/exploration/intents":             `[{"id":"42","type":"intent","status":"open"}]`,
+		"/api/traffic/hosts":                   `{"hosts":[{"host":"example.com","count":3}]}`,
+		"/api/agents":                          `{"agents":[{"key":"worker","label":"Worker"},{"key":"planner","label":"Planner"}]}`,
+		"/api/agents/worker":                   `{"key":"worker","model":"m","visibility":{"mcp":[5]}}`,
+		"/api/notify/channels":                 `{"channels":[{"id":"1","kind":"email"}]}`,
+		"/api/notify/deliveries":               `{"deliveries":[{"id":"7","state":"sent"}],"total":1,"page":1,"page_size":50}`,
+		"/api/llm/pool":                        `{"endpoints":[{"name":"local","healthy":true}],"in_flight":0}`,
+		"/api/llm/profiles":                    `{"profiles":[{"id":"p1","name":"default","active":true}]}`,
+		"/api/llm/retry-policy":                `{"max_attempts":3,"backoff":"exponential"}`,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -188,8 +197,8 @@ func TestAllToolsAreListedAndReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 18 {
-		t.Fatalf("tools = %d, want 18", len(res.Tools))
+	if len(res.Tools) != 27 {
+		t.Fatalf("tools = %d, want 27", len(res.Tools))
 	}
 	for _, tool := range res.Tools {
 		if tool.Name == "export_findings" {
@@ -385,8 +394,8 @@ func TestControlToolsGatedByMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 18 {
-		t.Fatalf("read mode tools = %d, want 18", len(res.Tools))
+	if len(res.Tools) != 27 {
+		t.Fatalf("read mode tools = %d, want 27", len(res.Tools))
 	}
 	for _, tool := range res.Tools {
 		if tool.Name == "create_task" {
@@ -399,8 +408,8 @@ func TestControlToolsGatedByMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 26 {
-		t.Fatalf("control mode tools = %d, want 26", len(res.Tools))
+	if len(res.Tools) != 35 {
+		t.Fatalf("control mode tools = %d, want 35", len(res.Tools))
 	}
 	found := false
 	for _, tool := range res.Tools {
@@ -491,14 +500,14 @@ func TestConfigModeGatingAndCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 20 { // 18 read + 2 config
-		t.Fatalf("read+config tools = %d, want 20", len(res.Tools))
+	if len(res.Tools) != 29 { // 27 read + 2 config
+		t.Fatalf("read+config tools = %d, want 29", len(res.Tools))
 	}
 	// all together: 18 read + 8 control + 2 config = 28.
 	_, cs = newSession(t, config.ModeControl, config.ModeConfig)
 	res, _ = cs.ListTools(context.Background(), nil)
-	if len(res.Tools) != 28 {
-		t.Fatalf("read+control+config tools = %d, want 28", len(res.Tools))
+	if len(res.Tools) != 37 {
+		t.Fatalf("read+control+config tools = %d, want 37", len(res.Tools))
 	}
 }
 
@@ -555,14 +564,14 @@ func TestTriageModeGatingAndCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Tools) != 21 { // 18 read + 3 triage
-		t.Fatalf("read+triage tools = %d, want 21", len(res.Tools))
+	if len(res.Tools) != 30 { // 27 read + 3 triage
+		t.Fatalf("read+triage tools = %d, want 30", len(res.Tools))
 	}
 	// everything: 18 + 8 control + 2 config + 3 triage = 31.
 	_, cs = newSession(t, config.ModeControl, config.ModeConfig, config.ModeTriage)
 	res, _ = cs.ListTools(context.Background(), nil)
-	if len(res.Tools) != 31 {
-		t.Fatalf("all modes tools = %d, want 31", len(res.Tools))
+	if len(res.Tools) != 40 {
+		t.Fatalf("all modes tools = %d, want 40", len(res.Tools))
 	}
 }
 
@@ -615,8 +624,8 @@ func TestDestructiveGatedByFlag(t *testing.T) {
 	// With the flag, the 4 delete/purge tools appear and are flagged destructive.
 	_, cs = newSession(t, "destructive")
 	res, _ = cs.ListTools(context.Background(), nil)
-	if len(res.Tools) != 22 { // 18 read + 4 destructive
-		t.Fatalf("read+destructive tools = %d, want 22", len(res.Tools))
+	if len(res.Tools) != 31 { // 27 read + 4 destructive
+		t.Fatalf("read+destructive tools = %d, want 31", len(res.Tools))
 	}
 	for _, tool := range res.Tools {
 		if tool.Name == "delete_task" {
@@ -674,5 +683,71 @@ func TestDeleteAllTrafficRequiresPhrase(t *testing.T) {
 	}
 	if !strings.Contains(out, `"deleted": 100`) {
 		t.Fatalf("purge result = %s", out)
+	}
+}
+
+func TestDiscoveryToolsReadMode(t *testing.T) {
+	f, cs := newSession(t) // read only
+
+	// list_intents wraps the bare array and flags the id space.
+	out, isErr := call(t, cs, "list_intents", map[string]any{"task": "2"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if f.query("/api/exploration/intents") != "task=2" {
+		t.Fatalf("intents query = %q", f.query("/api/exploration/intents"))
+	}
+	if !strings.Contains(out, `"intents"`) || !strings.Contains(out, "exploration-node ids") {
+		t.Fatalf("list_intents out = %s", out)
+	}
+
+	// list_agents suggests get_agent with a concrete key.
+	out, isErr = call(t, cs, "list_agents", nil)
+	if isErr {
+		t.Fatal(out)
+	}
+	if !strings.Contains(out, `"tool": "get_agent"`) || !strings.Contains(out, `"key": "worker"`) {
+		t.Fatalf("list_agents next-step = %s", out)
+	}
+
+	// get_agent requires a key.
+	if _, isErr := call(t, cs, "get_agent", map[string]any{}); !isErr {
+		t.Fatal("get_agent without key should error")
+	}
+	out, isErr = call(t, cs, "get_agent", map[string]any{"key": "worker"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if !strings.Contains(out, `"key": "worker"`) {
+		t.Fatalf("get_agent out = %s", out)
+	}
+
+	// the remaining read tools return their payloads.
+	for _, tc := range []struct{ tool, want string }{
+		{"list_traffic_hosts", "example.com"},
+		{"list_notify_channels", "email"},
+		{"list_notify_deliveries", "sent"},
+		{"llm_pool_status", "endpoints"},
+		{"list_llm_profiles", "default"},
+		{"llm_retry_policy", "max_attempts"},
+	} {
+		out, isErr := call(t, cs, tc.tool, nil)
+		if isErr {
+			t.Fatalf("%s: %s", tc.tool, out)
+		}
+		if !strings.Contains(out, tc.want) {
+			t.Fatalf("%s out missing %q: %s", tc.tool, tc.want, out)
+		}
+	}
+}
+
+func TestDeliveriesDefaultPaging(t *testing.T) {
+	f, cs := newSession(t)
+	if out, isErr := call(t, cs, "list_notify_deliveries", map[string]any{"state": "failed"}); isErr {
+		t.Fatal(out)
+	}
+	q := f.query("/api/notify/deliveries")
+	if !strings.Contains(q, "state=failed") || !strings.Contains(q, "page=1") || !strings.Contains(q, "page_size=50") {
+		t.Fatalf("deliveries query = %q", q)
 	}
 }

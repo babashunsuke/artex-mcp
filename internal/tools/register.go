@@ -52,6 +52,7 @@ func Register(s *mcp.Server, d *Deps, modes []string) error {
 	registerAssets(s, d)
 	registerTraffic(s, d)
 	registerRecords(s, d)
+	registerDiscovery(s, d)
 	if has(config.ModeControl) {
 		registerControl(s, d)
 	}
