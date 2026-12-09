@@ -15,14 +15,15 @@ import (
 // adds the task-control write tools (Phase 2a); config adds the settings and
 // agent-visibility write tools (Phase 2b).
 const (
-	ModeRead    = "read"
-	ModeControl = "control"
-	ModeConfig  = "config"
-	ModeTriage  = "triage"
+	ModeRead     = "read"
+	ModeControl  = "control"
+	ModeConfig   = "config"
+	ModeTriage   = "triage"
+	ModeConverse = "converse"
 )
 
 // knownModes are the tool groups ARTEX_MCP_MODE may name.
-var knownModes = map[string]bool{ModeRead: true, ModeControl: true, ModeConfig: true, ModeTriage: true}
+var knownModes = map[string]bool{ModeRead: true, ModeControl: true, ModeConfig: true, ModeTriage: true, ModeConverse: true}
 
 // Config holds everything artex-mcp needs to reach the Artex server.
 type Config struct {
@@ -137,7 +138,7 @@ func parseModes(raw string) ([]string, error) {
 		set[m] = true
 	}
 	out := []string{ModeRead}
-	for _, m := range []string{ModeControl, ModeConfig, ModeTriage} {
+	for _, m := range []string{ModeControl, ModeConfig, ModeTriage, ModeConverse} {
 		if set[m] {
 			out = append(out, m)
 		}

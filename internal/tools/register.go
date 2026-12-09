@@ -62,6 +62,9 @@ func Register(s *mcp.Server, d *Deps, modes []string) error {
 	if has(config.ModeTriage) {
 		registerTriage(s, d)
 	}
+	if has(config.ModeConverse) {
+		registerConverse(s, d)
+	}
 	// Destructive tools are gated by their own flag, not a mode, and each also
 	// requires a matching confirm argument at call time (the second gate).
 	if d.AllowDestructive {

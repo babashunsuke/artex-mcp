@@ -71,6 +71,9 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 		"DELETE /api/exploration/findings/10":       `{"deleted":true,"id":10}`,
 		"DELETE /api/llm/records":                   `{"deleted":5}`,
 		"DELETE /api/traffic/all":                   `{"deleted":100,"reclaimed":1234}`,
+		"POST /api/conversations":                   `{"id":"c1","agent_key":"mainagent","title":"chat"}`,
+		"POST /api/conversations/c1/messages":       `{"status":"running"}`,
+		"POST /api/conversations/c1/stop":           `{"status":"stopping"}`,
 	}
 	canned := map[string]string{
 		"/api/tasks": `{"active":"2","tasks":[
@@ -95,6 +98,8 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 		"/api/llm/pool":                        `{"endpoints":[{"name":"local","healthy":true}],"in_flight":0}`,
 		"/api/llm/profiles":                    `{"profiles":[{"id":"p1","name":"default","active":true}]}`,
 		"/api/llm/retry-policy":                `{"max_attempts":3,"backoff":"exponential"}`,
+		"/api/conversations":                   `{"conversations":[{"id":"c1","title":"chat","agent_key":"mainagent"}]}`,
+		"/api/conversations/c1/messages":       `{"items":[{"seq":1,"text":"hi"}],"cursor":"5","running":false,"hasMore":false}`,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -749,5 +754,77 @@ func TestDeliveriesDefaultPaging(t *testing.T) {
 	q := f.query("/api/notify/deliveries")
 	if !strings.Contains(q, "state=failed") || !strings.Contains(q, "page=1") || !strings.Contains(q, "page_size=50") {
 		t.Fatalf("deliveries query = %q", q)
+	}
+}
+
+func TestConverseModeGatingAndTools(t *testing.T) {
+	_, cs := newSession(t, config.ModeConverse)
+	res, _ := cs.ListTools(context.Background(), nil)
+	if len(res.Tools) != 32 { // 27 read + 5 converse
+		t.Fatalf("read+converse tools = %d, want 32", len(res.Tools))
+	}
+
+	// list_conversations suggests get_conversation with a concrete id.
+	out, isErr := call(t, cs, "list_conversations", nil)
+	if isErr {
+		t.Fatal(out)
+	}
+	if !strings.Contains(out, `"tool": "get_conversation"`) || !strings.Contains(out, `"id": "c1"`) {
+		t.Fatalf("list_conversations next-step = %s", out)
+	}
+}
+
+func TestStartConversationValidatesAndSends(t *testing.T) {
+	f, cs := newSession(t, config.ModeConverse)
+
+	// agent_key is required.
+	if _, isErr := call(t, cs, "start_conversation", map[string]any{}); !isErr {
+		t.Fatal("start_conversation without agent_key should error")
+	}
+	// title/profile are optional and omitted from the body when zero.
+	out, isErr := call(t, cs, "start_conversation", map[string]any{"agent_key": "mainagent"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if f.body("POST /api/conversations") != `{"agent_key":"mainagent"}` {
+		t.Fatalf("create body = %q", f.body("POST /api/conversations"))
+	}
+	if !strings.Contains(out, `"tool": "send_conversation_message"`) {
+		t.Fatalf("start_conversation next-step = %s", out)
+	}
+}
+
+func TestSendAndStopConversation(t *testing.T) {
+	f, cs := newSession(t, config.ModeConverse)
+
+	// message is required.
+	if _, isErr := call(t, cs, "send_conversation_message", map[string]any{"id": "c1"}); !isErr {
+		t.Fatal("send without message should error")
+	}
+	out, isErr := call(t, cs, "send_conversation_message", map[string]any{"id": "c1", "message": "hello"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if f.body("POST /api/conversations/c1/messages") != `{"message":"hello"}` {
+		t.Fatalf("message body = %q", f.body("POST /api/conversations/c1/messages"))
+	}
+	if !strings.Contains(out, `"running"`) {
+		t.Fatalf("send result = %s", out)
+	}
+
+	// get_conversation passes a clamped limit.
+	if out, isErr := call(t, cs, "get_conversation", map[string]any{"id": "c1"}); isErr {
+		t.Fatal(out)
+	}
+	if q := f.query("/api/conversations/c1/messages"); !strings.Contains(q, "limit=200") {
+		t.Fatalf("messages query = %q", q)
+	}
+
+	// stop posts with no body.
+	if out, isErr := call(t, cs, "stop_conversation", map[string]any{"id": "c1"}); isErr {
+		t.Fatal(out)
+	}
+	if !strings.Contains(f.body("POST /api/conversations/c1/stop"), "") {
+		t.Fatal("stop should have been called")
 	}
 }

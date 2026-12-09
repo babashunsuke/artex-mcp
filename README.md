@@ -3,9 +3,9 @@
 Artex（ペネトレーションテストツール）の実行結果を、MCP 対応の AI クライアント（Claude Code など）から参照するための stdio MCP サーバーです。
 Artex の REST API を HTTP で呼ぶだけで、Artex 本体のコードには依存も変更もしません。
 
-フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）・2c（Finding 運用）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` / `triage` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去）は**二重ゲート**（`ARTEX_ALLOW_DESTRUCTIVE=1` ＋ 各ツールの `confirm` 一致）でのみ使えます。自己更新や GC などは未実装のままです。
+フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）・2c（Finding 運用）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` / `triage` / `converse` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去）は**二重ゲート**（`ARTEX_ALLOW_DESTRUCTIVE=1` ＋ 各ツールの `confirm` 一致）でのみ使えます。自己更新や GC などは未実装のままです。
 
-> 動作確認済み: Artex 0.3.15 に対し全 44 ツールを実機検証（読み取り・書き込み系は 2xx と `_hint`/`_next`、破壊的系は confirm 二重ゲートの拒否動作を確認。実データは非改変）。
+> 動作確認済み: Artex 0.3.15 に対し全 49 ツールを実機検証（読み取り・書き込み系は 2xx と `_hint`/`_next`、破壊的系は confirm 二重ゲートの拒否動作を確認。実データは非改変）。
 
 ## ビルド
 
@@ -46,9 +46,9 @@ claude mcp add artex \
 
 書き込みも使う場合は `-e ARTEX_MCP_MODE=read,control,config,triage` を加えます。pi など AGENTS.md を読むクライアント向けには、作業フォルダに置ける操作ガイドのひな型 [`examples/pi-AGENTS.md`](examples/pi-AGENTS.md) を用意しています。
 
-## ツール（全 44 個）
+## ツール（全 49 個）
 
-内訳：**read 27 ＋ control 8 ＋ config 2 ＋ triage 3 ＋ destructive 4**。read は常時有効、それ以外は `ARTEX_MCP_MODE` / `ARTEX_ALLOW_DESTRUCTIVE` で有効化します。各グループの引数・注意は下の節を参照。
+内訳：**read 27 ＋ control 8 ＋ config 2 ＋ triage 3 ＋ converse 5 ＋ destructive 4**。read は常時有効、それ以外は `ARTEX_MCP_MODE` / `ARTEX_ALLOW_DESTRUCTIVE` で有効化します。各グループの引数・注意は下の節を参照。
 
 | ツール | グループ | Artex API |
 |---|---|---|
@@ -92,6 +92,11 @@ claude mcp add artex \
 | `update_finding` | triage | `PATCH /api/exploration/findings/{id}` |
 | `request_finding_retest` | triage | `POST /api/exploration/findings/{id}/retests` |
 | `deepen_finding` | triage | `POST /api/exploration/findings/{id}/deepen` |
+| `list_conversations` | converse | `GET /api/conversations` |
+| `get_conversation` | converse | `GET /api/conversations/{id}/messages` |
+| `start_conversation` | converse | `POST /api/conversations` |
+| `send_conversation_message` | converse | `POST /api/conversations/{id}/messages`（エージェントが実行される） |
+| `stop_conversation` | converse | `POST /api/conversations/{id}/stop` |
 | `delete_task` | destructive | `DELETE /api/tasks/{id}`（二重ゲート） |
 | `delete_finding` | destructive | `DELETE /api/exploration/findings/{id}`（二重ゲート） |
 | `delete_llm_records` | destructive | `DELETE /api/llm/records?task={id}`（二重ゲート） |
@@ -136,6 +141,19 @@ read グループは `export_findings` 以外すべて `readOnlyHint` 付きで�
 | `update_finding` | `PATCH /api/exploration/findings/{id}` | status / severity / name / vulnclass を変更（enum 検証、最低 1 つ必須） |
 | `request_finding_retest` | `POST /api/exploration/findings/{id}/retests` | 再現性の再検査を開始 |
 | `deepen_finding` | `POST /api/exploration/findings/{id}/deepen` | 指定方針で追加調査を起動 |
+
+## 会話ツール（converse モード・5 個）
+
+`ARTEX_MCP_MODE` に `converse` を含めたときだけ登録されます。メインエージェント（`mainagent` / `pentest` など）との対話チャットを参照・駆動します。
+
+| ツール | Artex API | 備考 |
+|---|---|---|
+| `list_conversations` / `get_conversation` | `GET /api/conversations`・`/{id}/messages` | 一覧と履歴（readOnly） |
+| `start_conversation` | `POST /api/conversations` | `agent_key` 必須。会話を新規作成 |
+| `send_conversation_message` | `POST /api/conversations/{id}/messages` | メッセージ投稿。**エージェントが実際に動き出す**。返信は `get_conversation(id)` でポーリング（`running` が false になれば完了） |
+| `stop_conversation` | `POST /api/conversations/{id}/stop` | 実行中の生成を停止 |
+
+> 補足: Artex の「side-question（곁질문/btw）」は人間が答える HITL ではなく**別の LLM が自動回答**する内部機構のため、MCP ツール化していません。
 
 ## 破壊的ツール（二重ゲート・4 個）
 
