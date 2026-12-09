@@ -22,10 +22,10 @@ var findingListKeys = []string{
 
 // findingFilter mirrors the filter parameters Artex's findings endpoints share.
 type findingFilter struct {
-	Severity   string `json:"severity,omitempty" jsonschema:"critical, high, medium or low"`
+	Severity   string `json:"severity,omitempty" jsonschema:"one of: critical, high, medium or low"`
 	Status     string `json:"status,omitempty" jsonschema:"pending, in_progress, confirmed, resolved, fixed, false_positive, ignored, duplicate or risk_accepted"`
 	VulnClass  string `json:"vulnclass,omitempty" jsonschema:"vulnerability class, e.g. sqli or xss"`
-	TaskID     string `json:"task_id,omitempty" jsonschema:"only findings of this task id"`
+	TaskID     string `json:"task_id,omitempty" jsonschema:"only findings of this task id (e.g. 2)"`
 	Query      string `json:"q,omitempty" jsonschema:"keyword matched against name, type, summary, evidence and report"`
 	Sort       string `json:"sort,omitempty" jsonschema:"severity or time"`
 	AssetScope string `json:"asset_scope,omitempty" jsonschema:"asset tree node key (a:<id>, c:<id>, r:<domain> or __none__)"`
@@ -44,12 +44,12 @@ type listFindingsIn struct {
 }
 
 type getFindingIn struct {
-	ID          string `json:"id" jsonschema:"finding id (the id field from list_findings)"`
+	ID          string `json:"id" jsonschema:"finding record id, the id field from list_findings (e.g. 2); not the node ids inside get_finding_lineage"`
 	ContextTask string `json:"context_task,omitempty" jsonschema:"optional task id; reports whether the finding is inherited in that task"`
 }
 
 type findingIDIn struct {
-	ID string `json:"id" jsonschema:"finding id"`
+	ID string `json:"id" jsonschema:"finding record id, the id field from list_findings (e.g. 2)"`
 }
 
 type exportIn struct {
@@ -79,6 +79,10 @@ func registerFindings(s *mcp.Server, d *Deps) {
 			shape.Field(p, "task_description", 150)
 			return p
 		})
+		fid := firstID(m, "items")
+		hint(m, "Open one with get_finding(id) for the full report and PoC; trace how it was found with get_finding_lineage(id).",
+			nextStep{"get_finding", map[string]any{"id": fid}},
+			nextStep{"get_finding_lineage", map[string]any{"id": fid}})
 		return d.jsonResult(m)
 	})
 
@@ -95,7 +99,10 @@ func registerFindings(s *mcp.Server, d *Deps) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return d.jsonResult(shape.Strings(v, 8000))
+		m := asMap(shape.Strings(v, 8000))
+		hint(m, "How it was reached: get_finding_lineage(id). Bound HTTP exchanges are counted in traffic_count; browse captured traffic with list_traffic.",
+			nextStep{"get_finding_lineage", map[string]any{"id": id}})
+		return d.jsonResult(m)
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -111,7 +118,10 @@ func registerFindings(s *mcp.Server, d *Deps) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return d.jsonResult(shape.Strings(v, 1000))
+		m := asMap(shape.Strings(v, 1000))
+		hint(m, "Note: the src/dst node ids in edges/nodes are exploration node ids, NOT finding record ids. To open the finding itself, pass its finding record id to get_finding.",
+			nextStep{"get_finding", map[string]any{"id": id}})
+		return d.jsonResult(m)
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -123,7 +133,9 @@ func registerFindings(s *mcp.Server, d *Deps) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return d.jsonResult(v)
+		m := asMap(v)
+		hint(m, "Narrow to the findings themselves with list_findings(severity=…, status=…, task_id=…).")
+		return d.jsonResult(m)
 	})
 
 	f := false

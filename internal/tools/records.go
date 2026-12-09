@@ -63,6 +63,7 @@ func registerRecords(s *mcp.Server, d *Deps) {
 			shape.Field(c, "output", limit)
 			return c
 		})
+		hint(m, "Output is capped; raise output_chars, filter with q, or scope with task to see more.")
 		return d.jsonResult(m)
 	})
 
@@ -117,6 +118,9 @@ func registerRecords(s *mcp.Server, d *Deps) {
 			shape.Field(r, "error", 500)
 			return r
 		})
+		rid := firstID(m, "records")
+		hint(m, "Read one call's full request and response with get_llm_record(id).",
+			nextStep{"get_llm_record", map[string]any{"id": rid}})
 		return d.jsonResult(m)
 	})
 

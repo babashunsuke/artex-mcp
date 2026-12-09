@@ -6,8 +6,10 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/local/artex-mcp/internal/client"
@@ -57,6 +59,71 @@ func text(s string) *mcp.CallToolResult {
 // jsonResult renders v as capped JSON text.
 func (d *Deps) jsonResult(v any) (*mcp.CallToolResult, any, error) {
 	return text(shape.JSON(v, d.MaxChars)), nil, nil
+}
+
+// nextStep is one machine-readable suggestion in a result's "_next" list: the
+// tool to call next and the argument to call it with. Clients that compose
+// tool calls in code (e.g. pi's Codemode) can branch on it; prose-only models
+// read the sibling "_hint" string instead.
+type nextStep struct {
+	Tool string
+	Arg  map[string]any
+}
+
+// hint attaches navigation guidance to a result map: a human-readable "_hint"
+// (for models that only read prose) and a machine-readable "_next" list of
+// {tool, arg} objects. A step with an empty tool, or whose argument carries an
+// empty-string id, is dropped so no dangling call is ever suggested.
+func hint(m map[string]any, prose string, steps ...nextStep) map[string]any {
+	if prose != "" {
+		m["_hint"] = prose
+	}
+	var arr []any
+	for _, s := range steps {
+		if s.Tool == "" || hasEmptyArg(s.Arg) {
+			continue
+		}
+		arr = append(arr, map[string]any{"tool": s.Tool, "arg": s.Arg})
+	}
+	if len(arr) > 0 {
+		m["_next"] = arr
+	}
+	return m
+}
+
+// hasEmptyArg reports whether any argument value is an empty string, so a step
+// built from a missing id is not offered.
+func hasEmptyArg(arg map[string]any) bool {
+	for _, v := range arg {
+		if s, ok := v.(string); ok && s == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// firstID returns the id of the first element of m[key] (a list of objects) as
+// a string, or "" when the list is empty or the id is missing.
+func firstID(m map[string]any, key string) string {
+	items, _ := m[key].([]any)
+	if len(items) == 0 {
+		return ""
+	}
+	first, _ := items[0].(map[string]any)
+	return idString(first["id"])
+}
+
+// idString renders an id that may arrive as a string or a JSON number.
+func idString(v any) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case json.Number:
+		return t.String()
+	case float64:
+		return strconv.FormatInt(int64(t), 10)
+	}
+	return ""
 }
 
 // clamp bounds n to [1, max], using def when n <= 0.

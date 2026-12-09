@@ -42,14 +42,14 @@ func registerAssets(s *mcp.Server, d *Deps) {
 		if err != nil {
 			return nil, nil, err
 		}
-		v = shape.Strings(v, 500)
+		m := asMap(shape.Strings(v, 500))
 		if unfiltered(in) {
-			m := asMap(v)
 			m["note"] = "No filter was given, so Artex listed only root_domain assets. " +
 				"Pass type (see asset_counts) or task_id to list other assets."
-			v = m
 		}
-		return d.jsonResult(v)
+		hint(m, "See which types exist with asset_counts; then narrow by type, task_id or dsl.",
+			nextStep{"asset_counts", map[string]any{}})
+		return d.jsonResult(m)
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -61,6 +61,8 @@ func registerAssets(s *mcp.Server, d *Deps) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return d.jsonResult(v)
+		m := asMap(v)
+		hint(m, "List a type with list_assets(type=…); for one task use list_assets(task_id=…).")
+		return d.jsonResult(m)
 	})
 }

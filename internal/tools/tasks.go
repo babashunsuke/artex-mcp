@@ -89,13 +89,18 @@ func registerTasks(s *mcp.Server, d *Deps) {
 			shape.Field(p, "goal", 300)
 			out = append(out, p)
 		}
-		return d.jsonResult(map[string]any{
+		res := map[string]any{
 			"active_task_id": m["active"],
 			"total":          len(all),
 			"matched":        matched,
 			"returned":       len(out),
 			"tasks":          nonNil(out),
-		})
+		}
+		tid := firstID(res, "tasks")
+		hint(res, "Drill into one with get_task(id). Its vulnerabilities: list_findings(task_id=<id>).",
+			nextStep{"get_task", map[string]any{"id": tid}},
+			nextStep{"list_findings", map[string]any{"task_id": tid}})
+		return d.jsonResult(res)
 	})
 
 	mcp.AddTool(s, &mcp.Tool{
@@ -117,6 +122,10 @@ func registerTasks(s *mcp.Server, d *Deps) {
 		// the list endpoint, so they come back as zeros here. Backfill them from
 		// the list so get_task delivers what its description promises.
 		mergeTaskMetrics(ctx, d, id, m)
+		hint(m, "Vulnerabilities: list_findings(task_id=<id>). Timeline: list_activity(task=<id>). Commands run: list_commands(task=<id>).",
+			nextStep{"list_findings", map[string]any{"task_id": id}},
+			nextStep{"list_activity", map[string]any{"task": id}},
+			nextStep{"list_commands", map[string]any{"task": id}})
 		return d.jsonResult(shape.Strings(m, 4000))
 	})
 

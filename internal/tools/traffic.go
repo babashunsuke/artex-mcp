@@ -41,7 +41,11 @@ func registerTraffic(s *mcp.Server, d *Deps) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return d.jsonResult(shape.Strings(v, 300))
+		m := asMap(shape.Strings(v, 300))
+		eid := firstID(m, "exchanges")
+		hint(m, "Read the raw request and response of one with get_traffic_exchange(id).",
+			nextStep{"get_traffic_exchange", map[string]any{"id": eid}})
+		return d.jsonResult(m)
 	})
 
 	mcp.AddTool(s, &mcp.Tool{

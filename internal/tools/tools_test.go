@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -43,13 +44,15 @@ func newSession(t *testing.T) (*fakeArtex, *mcp.ClientSession) {
 		"/api/tasks": `{"active":"2","tasks":[
 			{"id":"1","name":"alpha","status":"done","description":"web app","goal":"find sqli","tokens":{"input":1},"source_task_ids":[]},
 			{"id":"2","name":"beta","status":"running","description":"api","goal":"auth bypass","findings":{"critical":2,"high":1,"medium":0,"low":0},"tokens":{"input":5000,"output":200},"goals_total":1,"goals_met":0,"in_flight":3,"last_activity_unix":111}]}`,
-		"/api/tasks/2": `{"id":"2","name":"beta","status":"running","goal":"auth bypass","findings":{"critical":0,"high":0,"medium":0,"low":0},"tokens":{"input":0,"output":0},"goals_total":0,"goals_met":0,"in_flight":0,"last_activity_unix":0}`,
-		"/api/exploration/findings":        `{"items":[{"id":"10","name":"SQLi","severity":"high","summary":"s","evidence":"` + long + `","report":"r","traffic_bindings":[]}],"total":1,"page":1,"page_size":20}`,
-		"/api/exploration/findings/export": `[{"id":"10"}]`,
-		"/api/traffic/exchange":            `{"req":"GET / HTTP/1.1\r\n\r\n","resp":"HTTP/1.1 200 OK\r\n\r\n` + long + `"}`,
-		"/api/llm/records":                 `{"records":[{"id":1,"model":"m","request_body":"secret prompt","response_body":"x"}],"total":1}`,
-		"/api/report":                      "# Report\n",
-		"/api/assets":                      `{"assets":[],"count":0,"total":0}`,
+		"/api/tasks/2":                         `{"id":"2","name":"beta","status":"running","goal":"auth bypass","findings":{"critical":0,"high":0,"medium":0,"low":0},"tokens":{"input":0,"output":0},"goals_total":0,"goals_met":0,"in_flight":0,"last_activity_unix":0}`,
+		"/api/exploration/findings":            `{"items":[{"id":"10","name":"SQLi","severity":"high","summary":"s","evidence":"` + long + `","report":"r","traffic_bindings":[]}],"total":1,"page":1,"page_size":20}`,
+		"/api/exploration/findings/10":         `{"id":"10","name":"SQLi","severity":"high","summary":"s","report":"r","traffic_count":0}`,
+		"/api/exploration/findings/10/lineage": `{"nodes":[{"id":"99","type":"finding"}],"edges":[]}`,
+		"/api/exploration/findings/export":     `[{"id":"10"}]`,
+		"/api/traffic/exchange":                `{"req":"GET / HTTP/1.1\r\n\r\n","resp":"HTTP/1.1 200 OK\r\n\r\n` + long + `"}`,
+		"/api/llm/records":                     `{"records":[{"id":1,"model":"m","request_body":"secret prompt","response_body":"x"}],"total":1}`,
+		"/api/report":                          "# Report\n",
+		"/api/assets":                          `{"assets":[],"count":0,"total":0}`,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -268,5 +271,47 @@ func TestListActivityFallsBackToPlanWhenMainEmpty(t *testing.T) {
 	}
 	if strings.Contains(out, "note") || strings.Contains(out, "planning") || !strings.Contains(out, `"session": "main"`) {
 		t.Fatalf("explicit main should not fall back: %s", out)
+	}
+}
+
+func TestResultsCarryNextStepHints(t *testing.T) {
+	_, cs := newSession(t)
+	// list_findings offers get_finding on the first item, as prose and _next.
+	out, _ := call(t, cs, "list_findings", nil)
+	for _, want := range []string{`"_hint"`, `"_next"`, `"tool": "get_finding"`, `"id": "10"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("list_findings missing %q: %s", want, out)
+		}
+	}
+	// lineage warns that its node ids are not finding record ids, and points back.
+	out, _ = call(t, cs, "get_finding_lineage", map[string]any{"id": "10"})
+	if !strings.Contains(out, "NOT finding record ids") || !strings.Contains(out, `"tool": "get_finding"`) {
+		t.Fatalf("lineage hint missing: %s", out)
+	}
+	// list_tasks points to get_task with a concrete id.
+	out, _ = call(t, cs, "list_tasks", nil)
+	if !strings.Contains(out, `"tool": "get_task"`) {
+		t.Fatalf("list_tasks next-step missing: %s", out)
+	}
+}
+
+func TestHintDropsStepWithEmptyIDAndRendersNumberID(t *testing.T) {
+	// An empty list yields no id, so the only step is dropped and no _next is set,
+	// but the prose hint still rides along.
+	m := map[string]any{"items": []any{}}
+	if got := firstID(m, "items"); got != "" {
+		t.Fatalf("firstID on empty list = %q", got)
+	}
+	hint(m, "p", nextStep{"get_finding", map[string]any{"id": firstID(m, "items")}})
+	if _, ok := m["_next"]; ok {
+		t.Fatalf("_next should be absent when the only step has an empty id: %v", m)
+	}
+	if m["_hint"] != "p" {
+		t.Fatalf("prose hint missing: %v", m)
+	}
+	// A JSON-number id (as GetJSON decodes it) renders as a string.
+	m2 := map[string]any{"records": []any{map[string]any{"id": json.Number("60")}}}
+	if got := firstID(m2, "records"); got != "60" {
+		t.Fatalf("firstID json.Number = %q", got)
 	}
 }
