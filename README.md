@@ -44,30 +44,49 @@ claude mcp add artex \
 
 書き込みも使う場合は `-e ARTEX_MCP_MODE=read,control,config,triage` を加えます。pi など AGENTS.md を読むクライアント向けには、作業フォルダに置ける操作ガイドのひな型 [`examples/pi-AGENTS.md`](examples/pi-AGENTS.md) を用意しています。
 
-## ツール（18 個）
+## ツール（全 35 個）
 
-| ツール | Artex API |
-|---|---|
-| `health` | `GET /api/health` |
-| `list_tasks` | `GET /api/tasks`（status / キーワード / 件数はツール側で絞り込み） |
-| `get_task` | `GET /api/tasks/{id}` |
-| `get_task_coverage` | `GET /api/tasks/{id}/coverage` |
-| `get_report` | `GET /api/report` |
-| `list_findings` | `GET /api/exploration/findings`（evidence・report は省略） |
-| `get_finding` | `GET /api/exploration/findings/{id}` |
-| `get_finding_lineage` | `GET /api/exploration/findings/{id}/lineage` |
-| `finding_stats` | `GET /api/exploration/findings/stats` |
-| `export_findings` | `GET /api/exploration/findings/export`（json / csv / md-single、`output_path` で新規ファイルに保存） |
-| `list_assets` | `GET /api/assets` |
-| `asset_counts` | `GET /api/assets/counts` |
-| `list_traffic` | `GET /api/traffic` |
-| `get_traffic_exchange` | `GET /api/traffic/exchange` |
-| `list_commands` | `GET /api/commands` |
-| `list_activity` | `GET /api/exploration/activity/history` |
-| `list_llm_records` | `GET /api/llm/records`（プロンプト本文は省略） |
-| `get_llm_record` | `GET /api/llm/records/{id}` |
+内訳：**read 18 ＋ control 8 ＋ config 2 ＋ triage 3 ＋ destructive 4**。read は常時有効、それ以外は `ARTEX_MCP_MODE` / `ARTEX_ALLOW_DESTRUCTIVE` で有効化します。各グループの引数・注意は下の節を参照。
 
-`export_findings` 以外は MCP の `readOnlyHint` 付きです。`export_findings` は `output_path` 指定時にローカルへ新規ファイル（0600）を作るため読み取り専用扱いにしていません。既存ファイルは上書きしません。
+| ツール | グループ | Artex API |
+|---|---|---|
+| `health` | read | `GET /api/health` |
+| `list_tasks` | read | `GET /api/tasks`（status / キーワード / 件数はツール側で絞り込み） |
+| `get_task` | read | `GET /api/tasks/{id}`（集計値は一覧から補完） |
+| `get_task_coverage` | read | `GET /api/tasks/{id}/coverage` |
+| `get_report` | read | `GET /api/report` |
+| `list_findings` | read | `GET /api/exploration/findings`（evidence・report は省略） |
+| `get_finding` | read | `GET /api/exploration/findings/{id}` |
+| `get_finding_lineage` | read | `GET /api/exploration/findings/{id}/lineage` |
+| `finding_stats` | read | `GET /api/exploration/findings/stats` |
+| `export_findings` | read | `GET /api/exploration/findings/export`（json / csv / md-single、`output_path` で新規ファイルに保存） |
+| `list_assets` | read | `GET /api/assets` |
+| `asset_counts` | read | `GET /api/assets/counts` |
+| `list_traffic` | read | `GET /api/traffic` |
+| `get_traffic_exchange` | read | `GET /api/traffic/exchange` |
+| `list_commands` | read | `GET /api/commands` |
+| `list_activity` | read | `GET /api/exploration/activity/history`（既定 `main` が空なら `plan` へフォールバック） |
+| `list_llm_records` | read | `GET /api/llm/records`（プロンプト本文は省略） |
+| `get_llm_record` | read | `GET /api/llm/records/{id}` |
+| `create_task` | control | `POST /api/tasks`（`dry_run` 対応） |
+| `control_task` | control | `POST /api/tasks/{id}/control`（pause / resume） |
+| `set_active_task` | control | `POST /api/active` |
+| `add_goal` | control | `POST /api/tasks/{id}/goals` |
+| `add_constraint` | control | `POST /api/tasks/{id}/constraints` |
+| `rerun_intent` | control | `POST /api/tasks/{id}/intents/{iid}/rerun` |
+| `rerun_blocked` | control | `POST /api/tasks/{id}/intents/rerun-blocked` |
+| `send_worker_message` | control | `POST /api/tasks/{id}/intents/{iid}/messages` |
+| `set_setting` | config | `PUT /api/settings`（キー許可リスト式） |
+| `set_agent_mcp_visibility` | config | `PUT /api/agents/{key}/visibility`（省略次元は現状を保持） |
+| `update_finding` | triage | `PATCH /api/exploration/findings/{id}` |
+| `request_finding_retest` | triage | `POST /api/exploration/findings/{id}/retests` |
+| `deepen_finding` | triage | `POST /api/exploration/findings/{id}/deepen` |
+| `delete_task` | destructive | `DELETE /api/tasks/{id}`（二重ゲート） |
+| `delete_finding` | destructive | `DELETE /api/exploration/findings/{id}`（二重ゲート） |
+| `delete_llm_records` | destructive | `DELETE /api/llm/records?task={id}`（二重ゲート） |
+| `delete_all_traffic` | destructive | `DELETE /api/traffic/all`（二重ゲート） |
+
+read グループは `export_findings` 以外すべて `readOnlyHint` 付きです。`export_findings` は `output_path` 指定時にローカルへ新規ファイル（0600）を作るため読み取り専用扱いにしていません（既存ファイルは上書きしません）。control / config / triage は書き込み、destructive は削除・一括消去です。
 
 ## 書き込みツール（control モード・8 個）
 
