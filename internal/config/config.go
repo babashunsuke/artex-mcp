@@ -12,14 +12,16 @@ import (
 )
 
 // Mode selects which tool groups are registered. read is always on; control
-// adds the task-control write tools (Phase 2a).
+// adds the task-control write tools (Phase 2a); config adds the settings and
+// agent-visibility write tools (Phase 2b).
 const (
 	ModeRead    = "read"
 	ModeControl = "control"
+	ModeConfig  = "config"
 )
 
 // knownModes are the tool groups ARTEX_MCP_MODE may name.
-var knownModes = map[string]bool{ModeRead: true, ModeControl: true}
+var knownModes = map[string]bool{ModeRead: true, ModeControl: true, ModeConfig: true}
 
 // Config holds everything artex-mcp needs to reach the Artex server.
 type Config struct {
@@ -114,12 +116,12 @@ func parseModes(raw string) ([]string, error) {
 			continue
 		}
 		if !knownModes[m] {
-			return nil, fmt.Errorf("ARTEX_MCP_MODE %q is not a known mode (read, control)", m)
+			return nil, fmt.Errorf("ARTEX_MCP_MODE %q is not a known mode (read, control, config)", m)
 		}
 		set[m] = true
 	}
 	out := []string{ModeRead}
-	for _, m := range []string{ModeControl} {
+	for _, m := range []string{ModeControl, ModeConfig} {
 		if set[m] {
 			out = append(out, m)
 		}

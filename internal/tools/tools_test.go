@@ -63,6 +63,8 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 		"POST /api/tasks/9/goals":                 `{"id":"9","goals_total":1}`,
 		"POST /api/tasks/9/intents/rerun-blocked": `{"reopened":2}`,
 		"POST /api/tasks/9/intents/7/rerun":       `{"reopened":true}`,
+		"PUT /api/settings":                       `{"traffic_capture":true}`,
+		"PUT /api/agents/worker/visibility":       `{"mcp":[1,2],"skill":["recon"]}`,
 	}
 	canned := map[string]string{
 		"/api/tasks": `{"active":"2","tasks":[
@@ -77,6 +79,7 @@ func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSess
 		"/api/llm/records":                     `{"records":[{"id":1,"model":"m","request_body":"secret prompt","response_body":"x"}],"total":1}`,
 		"/api/report":                          "# Report\n",
 		"/api/assets":                          `{"assets":[],"count":0,"total":0}`,
+		"/api/agents/worker/visibility":        `{"mcp":[5],"skill":["recon","web"]}`,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
@@ -461,5 +464,70 @@ func TestRerunBlockedPostsNoBody(t *testing.T) {
 	}
 	if got := f.body("POST /api/tasks/9/intents/rerun-blocked"); got != "" {
 		t.Fatalf("rerun_blocked should send no body, got %q", got)
+	}
+}
+
+func TestConfigModeGatingAndCount(t *testing.T) {
+	// config mode adds 2 tools (26 + 2 = 28) on top of read+control-less baseline.
+	_, cs := newSession(t, config.ModeConfig)
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tools) != 20 { // 18 read + 2 config
+		t.Fatalf("read+config tools = %d, want 20", len(res.Tools))
+	}
+	// all together: 18 read + 8 control + 2 config = 28.
+	_, cs = newSession(t, config.ModeControl, config.ModeConfig)
+	res, _ = cs.ListTools(context.Background(), nil)
+	if len(res.Tools) != 28 {
+		t.Fatalf("read+control+config tools = %d, want 28", len(res.Tools))
+	}
+}
+
+func TestSetSettingAllowlistAndCoercion(t *testing.T) {
+	f, cs := newSession(t, config.ModeConfig)
+	// a non-allowlisted key is refused before any request.
+	if _, isErr := call(t, cs, "set_setting", map[string]any{"key": "brave_search_api_key", "value": "x"}); !isErr {
+		t.Fatal("secret key should be refused")
+	}
+	// a bool key coerces true and is sent typed (not as a string).
+	out, isErr := call(t, cs, "set_setting", map[string]any{"key": "traffic_capture", "value": "true"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if f.body("PUT /api/settings") != `{"traffic_capture":true}` {
+		t.Fatalf("settings body = %q", f.body("PUT /api/settings"))
+	}
+	// a bad boolean value is rejected.
+	if _, isErr := call(t, cs, "set_setting", map[string]any{"key": "llm_record", "value": "maybe"}); !isErr {
+		t.Fatal("non-boolean value should be rejected")
+	}
+	// a count key coerces to an int.
+	if _, isErr := call(t, cs, "set_setting", map[string]any{"key": "workers", "value": "4"}); isErr {
+		t.Fatal("positive int should be accepted")
+	}
+	if f.body("PUT /api/settings") != `{"workers":4}` {
+		t.Fatalf("workers body = %q", f.body("PUT /api/settings"))
+	}
+}
+
+func TestSetAgentVisibilityMergesOmittedDimension(t *testing.T) {
+	f, cs := newSession(t, config.ModeConfig)
+	// only mcp is passed; the current skill set must be preserved, not cleared.
+	out, isErr := call(t, cs, "set_agent_mcp_visibility", map[string]any{"agent": "worker", "mcp": []any{1, 2}})
+	if isErr {
+		t.Fatal(out)
+	}
+	sent := f.body("PUT /api/agents/worker/visibility")
+	if !strings.Contains(sent, `"mcp":[1,2]`) {
+		t.Fatalf("mcp not set: %q", sent)
+	}
+	if !strings.Contains(sent, `"skill":["recon","web"]`) {
+		t.Fatalf("existing skills not preserved: %q", sent)
+	}
+	// passing neither is refused.
+	if _, isErr := call(t, cs, "set_agent_mcp_visibility", map[string]any{"agent": "worker"}); !isErr {
+		t.Fatal("omitting both dimensions should error")
 	}
 }

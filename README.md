@@ -3,7 +3,7 @@
 Artex（ペネトレーションテストツール）の実行結果を、MCP 対応の AI クライアント（Claude Code など）から参照するための stdio MCP サーバーです。
 Artex の REST API を HTTP で呼ぶだけで、Artex 本体のコードには依存も変更もしません。
 
-フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御の書き込み系）を実装済みです。書き込み系は `ARTEX_MCP_MODE=read,control` を指定したときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去・自己更新など）は意図的に未実装です。
+フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御）・2b（設定とエージェント可視性）の書き込み系を実装済みです。書き込み系は `ARTEX_MCP_MODE` に `control` / `config` を加えたときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去・自己更新など）は意図的に未実装です。
 
 ## ビルド
 
@@ -79,7 +79,18 @@ claude mcp add artex \
 | `rerun_blocked` | `POST /api/tasks/{id}/intents/rerun-blocked` | blocked な intent を一括再開 |
 | `send_worker_message` | `POST /api/tasks/{id}/intents/{iid}/messages` | 稼働中 worker への指示差し込み |
 
-破壊的操作（タスク/Finding 削除、トラフィック・LLM 記録の一括消去、GC、自己更新など）は Phase 2a では**登録しません**。
+破壊的操作（タスク/Finding 削除、トラフィック・LLM 記録の一括消去、GC、自己更新など）は Phase 2a/2b では**登録しません**。
+
+## 設定ツール（config モード・2 個）
+
+`ARTEX_MCP_MODE` に `config` を含めたときだけ登録されます。
+
+| ツール | Artex API | 備考 |
+|---|---|---|
+| `set_setting` | `PUT /api/settings` | **キー許可リスト式**。bool キーは `true`/`false`、件数キーは正整数。シークレット（API キー）・プロキシ・Python インタプリタパスは変更不可 |
+| `set_agent_mcp_visibility` | `PUT /api/agents/{key}/visibility` | 指定した次元（mcp / skill）だけ置換。省略側は現状を GET して保持（誤消去防止） |
+
+`set_setting` の許可キー: `traffic_capture`, `agent_traffic_binding`, `llm_record`, `web_search_enabled`, `task_concurrency_enabled`, `llm_pool_enabled`, `constraints_inject_planner`, `constraints_inject_worker`, `noa_compaction`, `notify_enabled`, `workers`, `task_concurrency_limit`。
 
 ## 出力の調整
 
