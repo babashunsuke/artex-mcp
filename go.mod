@@ -1,4 +1,4 @@
-module github.com/local/artex-mcp
+module github.com/babashunsuke/artex-mcp
 
 go 1.25.14
 

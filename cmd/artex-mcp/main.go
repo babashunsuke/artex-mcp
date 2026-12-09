@@ -13,9 +13,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/local/artex-mcp/internal/client"
-	"github.com/local/artex-mcp/internal/config"
-	"github.com/local/artex-mcp/internal/tools"
+	"github.com/babashunsuke/artex-mcp/internal/client"
+	"github.com/babashunsuke/artex-mcp/internal/config"
+	"github.com/babashunsuke/artex-mcp/internal/tools"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

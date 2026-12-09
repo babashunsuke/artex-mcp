@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/local/artex-mcp/internal/client"
-	"github.com/local/artex-mcp/internal/shape"
+	"github.com/babashunsuke/artex-mcp/internal/client"
+	"github.com/babashunsuke/artex-mcp/internal/shape"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
