@@ -30,7 +30,9 @@ go test ./...
 ARTEX_PASSWORD_FILE=~/.artex-pass ./bin/artex-mcp -check
 ```
 
-## Claude Code への登録
+## クライアントへの登録
+
+各クライアント（Claude Code / pi / Kiro など）への登録手順は [`docs/clients.md`](docs/clients.md) を参照してください。Claude Code の例（読み取り専用）:
 
 ```bash
 claude mcp add artex \
@@ -38,6 +40,8 @@ claude mcp add artex \
   -e ARTEX_PASSWORD_FILE=/home/you/.artex-pass \
   -- /path/to/artex-mcp/bin/artex-mcp
 ```
+
+書き込みも使う場合は `-e ARTEX_MCP_MODE=read,control,config,triage` を加えます。pi など AGENTS.md を読むクライアント向けには、作業フォルダに置ける操作ガイドのひな型 [`examples/pi-AGENTS.md`](examples/pi-AGENTS.md) を用意しています。
 
 ## ツール（18 個）
 
