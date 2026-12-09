@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,10 +18,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// fakeArtex serves canned JSON per path and records each request's query.
+// fakeArtex serves canned JSON per path and records each request's query and,
+// for writes, the request body keyed by "METHOD path".
 type fakeArtex struct {
 	mu      sync.Mutex
 	queries map[string]string
+	bodies  map[string]string
 }
 
 func (f *fakeArtex) record(r *http.Request) {
@@ -29,17 +32,38 @@ func (f *fakeArtex) record(r *http.Request) {
 	f.queries[r.URL.Path] = r.URL.RawQuery
 }
 
+func (f *fakeArtex) recordBody(r *http.Request, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.bodies[r.Method+" "+r.URL.Path] = body
+}
+
 func (f *fakeArtex) query(path string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.queries[path]
 }
 
+func (f *fakeArtex) body(key string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bodies[key]
+}
+
 var long = strings.Repeat("A", 10000)
 
-func newSession(t *testing.T) (*fakeArtex, *mcp.ClientSession) {
+func newSession(t *testing.T, extraModes ...string) (*fakeArtex, *mcp.ClientSession) {
 	t.Helper()
-	f := &fakeArtex{queries: map[string]string{}}
+	f := &fakeArtex{queries: map[string]string{}, bodies: map[string]string{}}
+	// canned write responses, keyed by "METHOD path".
+	writeResp := map[string]string{
+		"POST /api/tasks":                         `{"id":"9","name":"x","status":"created"}`,
+		"POST /api/tasks/9/control":               `{"id":"9","status":"paused"}`,
+		"POST /api/active":                        `{"active":"9"}`,
+		"POST /api/tasks/9/goals":                 `{"id":"9","goals_total":1}`,
+		"POST /api/tasks/9/intents/rerun-blocked": `{"reopened":2}`,
+		"POST /api/tasks/9/intents/7/rerun":       `{"reopened":true}`,
+	}
 	canned := map[string]string{
 		"/api/tasks": `{"active":"2","tasks":[
 			{"id":"1","name":"alpha","status":"done","description":"web app","goal":"find sqli","tokens":{"input":1},"source_task_ids":[]},
@@ -81,6 +105,23 @@ func newSession(t *testing.T) (*fakeArtex, *mcp.ClientSession) {
 		}
 		_, _ = w.Write([]byte(body))
 	})
+	writeHandler := func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(401)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		f.recordBody(r, string(raw))
+		if resp, ok := writeResp[r.Method+" "+r.URL.Path]; ok {
+			_, _ = w.Write([]byte(resp))
+			return
+		}
+		w.WriteHeader(404)
+		_, _ = w.Write([]byte(`{"error":"not found"}`))
+	}
+	for _, m := range []string{"POST ", "PUT ", "PATCH ", "DELETE "} {
+		mux.HandleFunc(m+"/api/", writeHandler)
+	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
@@ -89,7 +130,8 @@ func newSession(t *testing.T) (*fakeArtex, *mcp.ClientSession) {
 		t.Fatal(err)
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "artex-mcp-test"}, nil)
-	if err := Register(s, &Deps{API: c, MaxChars: 20000}, config.ModeRead); err != nil {
+	modes := append([]string{config.ModeRead}, extraModes...)
+	if err := Register(s, &Deps{API: c, MaxChars: 20000}, modes); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -313,5 +355,111 @@ func TestHintDropsStepWithEmptyIDAndRendersNumberID(t *testing.T) {
 	m2 := map[string]any{"records": []any{map[string]any{"id": json.Number("60")}}}
 	if got := firstID(m2, "records"); got != "60" {
 		t.Fatalf("firstID json.Number = %q", got)
+	}
+}
+
+func TestControlToolsGatedByMode(t *testing.T) {
+	// read-only (default): no write tools, still 18.
+	_, cs := newSession(t)
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tools) != 18 {
+		t.Fatalf("read mode tools = %d, want 18", len(res.Tools))
+	}
+	for _, tool := range res.Tools {
+		if tool.Name == "create_task" {
+			t.Fatal("create_task must not appear without control mode")
+		}
+	}
+	// control mode: adds the 8 write tools (26 total), and they are not read-only.
+	_, cs = newSession(t, config.ModeControl)
+	res, err = cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tools) != 26 {
+		t.Fatalf("control mode tools = %d, want 26", len(res.Tools))
+	}
+	found := false
+	for _, tool := range res.Tools {
+		if tool.Name == "create_task" {
+			found = true
+			if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
+				t.Fatal("create_task must not be marked read-only")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("create_task missing in control mode")
+	}
+}
+
+func TestCreateTaskDryRunDoesNotSend(t *testing.T) {
+	f, cs := newSession(t, config.ModeControl)
+	out, isErr := call(t, cs, "create_task", map[string]any{
+		"description": "web check", "goal": "verify and report", "dry_run": true,
+	})
+	if isErr {
+		t.Fatal(out)
+	}
+	if !strings.Contains(out, `"dry_run": true`) || !strings.Contains(out, `"payload"`) {
+		t.Fatalf("dry run should preview the payload: %s", out)
+	}
+	if f.body("POST /api/tasks") != "" {
+		t.Fatalf("dry run must not POST, but body was recorded: %q", f.body("POST /api/tasks"))
+	}
+}
+
+func TestCreateTaskSendsPayload(t *testing.T) {
+	f, cs := newSession(t, config.ModeControl)
+	out, isErr := call(t, cs, "create_task", map[string]any{
+		"description": "web check", "goal": "verify and report",
+	})
+	if isErr {
+		t.Fatal(out)
+	}
+	sent := f.body("POST /api/tasks")
+	if !strings.Contains(sent, `"description":"web check"`) || !strings.Contains(sent, `"goal":"verify and report"`) {
+		t.Fatalf("payload not sent as expected: %q", sent)
+	}
+	if !strings.Contains(out, `"id": "9"`) {
+		t.Fatalf("created task id missing: %s", out)
+	}
+	// missing goal is rejected before any request.
+	if _, isErr := call(t, cs, "create_task", map[string]any{"description": "x"}); !isErr {
+		t.Fatal("create_task without goal should error")
+	}
+}
+
+func TestControlTaskValidatesAction(t *testing.T) {
+	f, cs := newSession(t, config.ModeControl)
+	if _, isErr := call(t, cs, "control_task", map[string]any{"id": "9", "action": "stop"}); !isErr {
+		t.Fatal(`action "stop" should be rejected`)
+	}
+	out, isErr := call(t, cs, "control_task", map[string]any{"id": "9", "action": "pause"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if f.body("POST /api/tasks/9/control") != `{"action":"pause"}` {
+		t.Fatalf("control body = %q", f.body("POST /api/tasks/9/control"))
+	}
+	if !strings.Contains(out, `"status": "paused"`) {
+		t.Fatalf("control result = %s", out)
+	}
+}
+
+func TestRerunBlockedPostsNoBody(t *testing.T) {
+	f, cs := newSession(t, config.ModeControl)
+	out, isErr := call(t, cs, "rerun_blocked", map[string]any{"id": "9"})
+	if isErr {
+		t.Fatal(out)
+	}
+	if !strings.Contains(out, `"reopened": 2`) {
+		t.Fatalf("rerun_blocked result = %s", out)
+	}
+	if got := f.body("POST /api/tasks/9/intents/rerun-blocked"); got != "" {
+		t.Fatalf("rerun_blocked should send no body, got %q", got)
 	}
 }

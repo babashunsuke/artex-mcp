@@ -22,6 +22,7 @@ import (
 type API interface {
 	GetJSON(ctx context.Context, path string, q client.Query) (any, error)
 	Get(ctx context.Context, path string, q client.Query) ([]byte, string, error)
+	SendJSON(ctx context.Context, method, path string, body any) (any, error)
 }
 
 // Deps carries the shared state every tool handler uses.
@@ -30,25 +31,43 @@ type Deps struct {
 	MaxChars int // cap on one result's text
 }
 
-// Register adds the tool groups enabled by mode to s.
-func Register(s *mcp.Server, d *Deps, mode string) error {
-	switch mode {
-	case config.ModeRead:
-		registerTasks(s, d)
-		registerFindings(s, d)
-		registerAssets(s, d)
-		registerTraffic(s, d)
-		registerRecords(s, d)
-		return nil
-	default:
-		return fmt.Errorf("unknown mode %q", mode)
+// Register adds the tool groups named in modes to s. read is always registered;
+// control adds the Phase 2a task-control write tools.
+func Register(s *mcp.Server, d *Deps, modes []string) error {
+	has := func(m string) bool {
+		for _, x := range modes {
+			if x == m {
+				return true
+			}
+		}
+		return false
 	}
+	if len(modes) == 0 || !has(config.ModeRead) {
+		return fmt.Errorf("mode set %v must include %q", modes, config.ModeRead)
+	}
+	registerTasks(s, d)
+	registerFindings(s, d)
+	registerAssets(s, d)
+	registerTraffic(s, d)
+	registerRecords(s, d)
+	if has(config.ModeControl) {
+		registerControl(s, d)
+	}
+	return nil
 }
 
 // readOnly is the annotation set for tools that only GET from Artex.
 func readOnly(title string) *mcp.ToolAnnotations {
 	f := false
 	return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &f}
+}
+
+// writeTool is the annotation set for tools that change Artex state. They are
+// never idempotent by default and are not read-only; destructive operations are
+// out of scope for Phase 2a and are not registered at all.
+func writeTool(title string) *mcp.ToolAnnotations {
+	f := false
+	return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: false, OpenWorldHint: &f}
 }
 
 // text wraps s as a successful tool result.

@@ -3,7 +3,7 @@
 Artex（ペネトレーションテストツール）の実行結果を、MCP 対応の AI クライアント（Claude Code など）から参照するための stdio MCP サーバーです。
 Artex の REST API を HTTP で呼ぶだけで、Artex 本体のコードには依存も変更もしません。
 
-現在はフェーズ 1（読み取り専用）です。
+フェーズ 1（読み取り専用）に加え、フェーズ 2a（タスク制御の書き込み系）を実装済みです。書き込み系は `ARTEX_MCP_MODE=read,control` を指定したときだけ有効になります（既定は `read` のみ）。破壊的操作（削除・一括消去・自己更新など）は意図的に未実装です。
 
 ## ビルド
 
@@ -22,7 +22,7 @@ go test ./...
 | `ARTEX_PASSWORD_FILE` | – | パスワードを書いたファイルのパス |
 | `ARTEX_TIMEOUT` | `30s` | HTTP タイムアウト |
 | `ARTEX_MAX_CHARS` | `20000` | 1 回のツール結果の最大文字数 |
-| `ARTEX_MCP_MODE` | `read` | 有効にするツール群（現在は `read` のみ） |
+| `ARTEX_MCP_MODE` | `read` | 有効にするツール群。カンマ区切りの加算式（`read` は常に有効）。例 `read,control` |
 
 接続確認:
 
@@ -63,6 +63,23 @@ claude mcp add artex \
 | `get_llm_record` | `GET /api/llm/records/{id}` |
 
 `export_findings` 以外は MCP の `readOnlyHint` 付きです。`export_findings` は `output_path` 指定時にローカルへ新規ファイル（0600）を作るため読み取り専用扱いにしていません。既存ファイルは上書きしません。
+
+## 書き込みツール（control モード・8 個）
+
+`ARTEX_MCP_MODE` に `control` を含めたときだけ登録されます。いずれも Artex の状態を変えるため `readOnlyHint` は付きません。
+
+| ツール | Artex API | 備考 |
+|---|---|---|
+| `create_task` | `POST /api/tasks` | `dry_run:true` で送信ペイロードのプレビューのみ（作成しない） |
+| `control_task` | `POST /api/tasks/{id}/control` | `pause` / `resume` |
+| `set_active_task` | `POST /api/active` | アクティブタスクの切り替え |
+| `add_goal` | `POST /api/tasks/{id}/goals` | ゴール追加（終了タスクも復帰して着手） |
+| `add_constraint` | `POST /api/tasks/{id}/constraints` | 制約の追加 |
+| `rerun_intent` | `POST /api/tasks/{id}/intents/{iid}/rerun` | 1 つの intent を再実行 |
+| `rerun_blocked` | `POST /api/tasks/{id}/intents/rerun-blocked` | blocked な intent を一括再開 |
+| `send_worker_message` | `POST /api/tasks/{id}/intents/{iid}/messages` | 稼働中 worker への指示差し込み |
+
+破壊的操作（タスク/Finding 削除、トラフィック・LLM 記録の一括消去、GC、自己更新など）は Phase 2a では**登録しません**。
 
 ## 出力の調整
 

@@ -110,7 +110,35 @@ func (c *Client) GetJSON(ctx context.Context, path string, q Query) (any, error)
 
 // Get GETs path and returns the raw body and content type.
 func (c *Client) Get(ctx context.Context, path string, q Query) ([]byte, string, error) {
-	return c.authed(ctx, http.MethodGet, path, q)
+	return c.authed(ctx, http.MethodGet, path, q, nil)
+}
+
+// SendJSON sends method (POST/PUT/PATCH/DELETE) to path with an optional JSON
+// body and decodes the JSON response. An empty 2xx body returns {"ok":true};
+// a non-JSON 2xx body is returned under "response". It re-logs in once on 401,
+// exactly like the read path.
+func (c *Client) SendJSON(ctx context.Context, method, path string, body any) (any, error) {
+	var payload []byte
+	if body != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
+			return nil, fmt.Errorf("artex %s %s: encode body: %w", method, path, err)
+		}
+	}
+	raw, _, err := c.authed(ctx, method, path, nil, payload)
+	if err != nil {
+		return nil, err
+	}
+	if raw = bytes.TrimSpace(raw); len(raw) == 0 {
+		return map[string]any{"ok": true}, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber() // keep 64-bit ids exact
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return map[string]any{"ok": true, "response": string(raw)}, nil
+	}
+	return v, nil
 }
 
 // Login forces a fresh login (used by -check and tests).
@@ -119,17 +147,17 @@ func (c *Client) Login(ctx context.Context) error {
 	return err
 }
 
-func (c *Client) authed(ctx context.Context, method, path string, q Query) ([]byte, string, error) {
+func (c *Client) authed(ctx context.Context, method, path string, q Query, payload []byte) ([]byte, string, error) {
 	tok, err := c.currentToken(ctx)
 	if err != nil {
 		return nil, "", err
 	}
-	body, ctype, err := c.do(ctx, method, path, q, nil, tok)
+	body, ctype, err := c.do(ctx, method, path, q, payload, tok)
 	if IsStatus(err, http.StatusUnauthorized) {
 		if tok, err = c.login(ctx, tok); err != nil {
 			return nil, "", err
 		}
-		body, ctype, err = c.do(ctx, method, path, q, nil, tok)
+		body, ctype, err = c.do(ctx, method, path, q, payload, tok)
 	}
 	return body, ctype, err
 }

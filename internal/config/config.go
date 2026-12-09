@@ -11,10 +11,15 @@ import (
 	"time"
 )
 
-// Mode selects which tool groups are registered. Phase 1 implements only read.
+// Mode selects which tool groups are registered. read is always on; control
+// adds the task-control write tools (Phase 2a).
 const (
-	ModeRead = "read"
+	ModeRead    = "read"
+	ModeControl = "control"
 )
+
+// knownModes are the tool groups ARTEX_MCP_MODE may name.
+var knownModes = map[string]bool{ModeRead: true, ModeControl: true}
 
 // Config holds everything artex-mcp needs to reach the Artex server.
 type Config struct {
@@ -23,7 +28,17 @@ type Config struct {
 	Password string        // ARTEX_PASSWORD or the contents of ARTEX_PASSWORD_FILE
 	Timeout  time.Duration // ARTEX_TIMEOUT
 	MaxChars int           // ARTEX_MAX_CHARS: upper bound on one tool result's text
-	Mode     string        // ARTEX_MCP_MODE
+	Modes    []string      // ARTEX_MCP_MODE: read is always present
+}
+
+// HasMode reports whether group m is enabled.
+func (c Config) HasMode(m string) bool {
+	for _, x := range c.Modes {
+		if x == m {
+			return true
+		}
+	}
+	return false
 }
 
 // Defaults.
@@ -44,7 +59,6 @@ func Load(getenv func(string) string, readFile func(string) ([]byte, error)) (Co
 		Password: getenv("ARTEX_PASSWORD"),
 		Timeout:  DefaultTimeout,
 		MaxChars: DefaultMaxChars,
-		Mode:     strings.TrimSpace(getenv("ARTEX_MCP_MODE")),
 	}
 	if c.BaseURL == "" {
 		c.BaseURL = DefaultURL
@@ -82,13 +96,35 @@ func Load(getenv func(string) string, readFile func(string) ([]byte, error)) (Co
 		}
 		c.MaxChars = n
 	}
-	if c.Mode == "" {
-		c.Mode = ModeRead
+	modes, err := parseModes(getenv("ARTEX_MCP_MODE"))
+	if err != nil {
+		return Config{}, err
 	}
-	if c.Mode != ModeRead {
-		return Config{}, fmt.Errorf("ARTEX_MCP_MODE %q is not supported yet (only %q)", c.Mode, ModeRead)
-	}
+	c.Modes = modes
 	return c, nil
+}
+
+// parseModes splits ARTEX_MCP_MODE (comma-separated), always includes read,
+// dedupes, rejects unknown names, and returns a stable order (read first).
+func parseModes(raw string) ([]string, error) {
+	set := map[string]bool{ModeRead: true}
+	for _, p := range strings.Split(raw, ",") {
+		m := strings.ToLower(strings.TrimSpace(p))
+		if m == "" {
+			continue
+		}
+		if !knownModes[m] {
+			return nil, fmt.Errorf("ARTEX_MCP_MODE %q is not a known mode (read, control)", m)
+		}
+		set[m] = true
+	}
+	out := []string{ModeRead}
+	for _, m := range []string{ModeControl} {
+		if set[m] {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }
 
 // FromEnv loads the configuration from the process environment.

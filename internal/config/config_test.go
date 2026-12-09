@@ -16,8 +16,26 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.BaseURL != DefaultURL || c.Username != "ARTEX" || c.Timeout != 30*time.Second || c.MaxChars != 20000 || c.Mode != ModeRead {
+	if c.BaseURL != DefaultURL || c.Username != "ARTEX" || c.Timeout != 30*time.Second || c.MaxChars != 20000 {
 		t.Fatalf("defaults = %+v", c)
+	}
+	if len(c.Modes) != 1 || !c.HasMode(ModeRead) {
+		t.Fatalf("default modes = %v, want [read]", c.Modes)
+	}
+}
+
+func TestModeParsing(t *testing.T) {
+	// control is additive and read is always present.
+	c, err := Load(env(map[string]string{"ARTEX_PASSWORD": "pw", "ARTEX_MCP_MODE": "control"}), noFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.HasMode(ModeRead) || !c.HasMode(ModeControl) {
+		t.Fatalf("modes = %v, want read+control", c.Modes)
+	}
+	// an unknown mode is rejected.
+	if _, err := Load(env(map[string]string{"ARTEX_PASSWORD": "pw", "ARTEX_MCP_MODE": "write"}), noFile); err == nil {
+		t.Fatal("unknown mode should be rejected")
 	}
 }
 
@@ -34,7 +52,7 @@ func TestErrors(t *testing.T) {
 		"ARTEX_URL":       {"ARTEX_PASSWORD": "pw", "ARTEX_URL": "ftp://x"},
 		"ARTEX_TIMEOUT":   {"ARTEX_PASSWORD": "pw", "ARTEX_TIMEOUT": "soon"},
 		"ARTEX_MAX_CHARS": {"ARTEX_PASSWORD": "pw", "ARTEX_MAX_CHARS": "10"},
-		"ARTEX_MCP_MODE":  {"ARTEX_PASSWORD": "pw", "ARTEX_MCP_MODE": "control"},
+		"ARTEX_MCP_MODE":  {"ARTEX_PASSWORD": "pw", "ARTEX_MCP_MODE": "bogus"},
 	}
 	for want, e := range cases {
 		if _, err := Load(env(e), noFile); err == nil || !strings.Contains(err.Error(), want) {
