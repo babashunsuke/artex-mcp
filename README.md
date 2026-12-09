@@ -1,0 +1,87 @@
+# artex-mcp
+
+Artex（ペネトレーションテストツール）の実行結果を、MCP 対応の AI クライアント（Claude Code など）から参照するための stdio MCP サーバーです。
+Artex の REST API を HTTP で呼ぶだけで、Artex 本体のコードには依存も変更もしません。
+
+現在はフェーズ 1（読み取り専用）です。
+
+## ビルド
+
+```bash
+go build -o bin/artex-mcp ./cmd/artex-mcp
+go test ./...
+```
+
+## 設定（環境変数）
+
+| 変数 | 既定値 | 内容 |
+|---|---|---|
+| `ARTEX_URL` | `http://127.0.0.1:8787` | Artex の URL |
+| `ARTEX_USERNAME` | `ARTEX` | Artex のユーザー名（Artex は `ARTEX` 固定） |
+| `ARTEX_PASSWORD` | – | Artex の管理者パスワード（必須。`ARTEX_PASSWORD_FILE` でも可） |
+| `ARTEX_PASSWORD_FILE` | – | パスワードを書いたファイルのパス |
+| `ARTEX_TIMEOUT` | `30s` | HTTP タイムアウト |
+| `ARTEX_MAX_CHARS` | `20000` | 1 回のツール結果の最大文字数 |
+| `ARTEX_MCP_MODE` | `read` | 有効にするツール群（現在は `read` のみ） |
+
+接続確認:
+
+```bash
+ARTEX_PASSWORD_FILE=~/.artex-pass ./bin/artex-mcp -check
+```
+
+## Claude Code への登録
+
+```bash
+claude mcp add artex \
+  -e ARTEX_URL=http://127.0.0.1:8787 \
+  -e ARTEX_PASSWORD_FILE=/home/you/.artex-pass \
+  -- /path/to/artex-mcp/bin/artex-mcp
+```
+
+## ツール（18 個）
+
+| ツール | Artex API |
+|---|---|
+| `health` | `GET /api/health` |
+| `list_tasks` | `GET /api/tasks`（status / キーワード / 件数はツール側で絞り込み） |
+| `get_task` | `GET /api/tasks/{id}` |
+| `get_task_coverage` | `GET /api/tasks/{id}/coverage` |
+| `get_report` | `GET /api/report` |
+| `list_findings` | `GET /api/exploration/findings`（evidence・report は省略） |
+| `get_finding` | `GET /api/exploration/findings/{id}` |
+| `get_finding_lineage` | `GET /api/exploration/findings/{id}/lineage` |
+| `finding_stats` | `GET /api/exploration/findings/stats` |
+| `export_findings` | `GET /api/exploration/findings/export`（json / csv / md-single、`output_path` で新規ファイルに保存） |
+| `list_assets` | `GET /api/assets` |
+| `asset_counts` | `GET /api/assets/counts` |
+| `list_traffic` | `GET /api/traffic` |
+| `get_traffic_exchange` | `GET /api/traffic/exchange` |
+| `list_commands` | `GET /api/commands` |
+| `list_activity` | `GET /api/exploration/activity/history` |
+| `list_llm_records` | `GET /api/llm/records`（プロンプト本文は省略） |
+| `get_llm_record` | `GET /api/llm/records/{id}` |
+
+`export_findings` 以外は MCP の `readOnlyHint` 付きです。`export_findings` は `output_path` 指定時にローカルへ新規ファイル（0600）を作るため読み取り専用扱いにしていません。既存ファイルは上書きしません。
+
+## 出力の調整
+
+- 一覧系は大きなフィールドを省き、要約などを短縮します。詳細は `get_*` 系で取得します。
+- 長い文字列は `...[truncated: showing N of M chars]` を付けて切り詰めます。
+- 結果全体は `ARTEX_MAX_CHARS` で上限をかけます。
+
+## セキュリティ上の注意
+
+- Artex のユーザーは管理者 1 アカウントのみのため、このツールには管理者パスワードを渡します。「読み取り専用」はこのツール側で守っている制限です。
+- トークンはメモリ上にだけ保持し、ディスクには書きません。401 を受けたときは 1 回だけ再ログインします。
+- Finding や通信ログには対象システムの内容（攻撃者が仕込んだ文字列を含みうる）が入ります。AI に渡すデータとして扱ってください。
+
+## 構成
+
+```
+cmd/artex-mcp/     エントリポイント（stdio、-check、-version）
+internal/config/   環境変数の読み込み
+internal/client/   Artex REST クライアント（ログイン・再ログイン・エラー整形）
+internal/shape/    AI 向けの出力整形（切り詰め・項目選択）
+internal/tools/    MCP ツール定義（register.go でモード別に登録）
+```
